@@ -7,10 +7,12 @@ import {
   type MultaCamposEditaveis,
   type MultaFonte,
   type MultasImportStore,
+  type NotificacaoImportResultado,
 } from "@/lib/multas-import-shared"
 
 export const MULTAS_IMPORT_SWR_KEY = "/api/multas/import"
 const MULTAS_REGISTROS_URL = "/api/multas/registros"
+const MULTAS_NOTIFICACAO_PDF_URL = "/api/multas/notificacao-pdf"
 
 /** Baixa o termo de desconto em PDF. Retorna os dados que ficaram em branco no termo (ex.: CPF não cadastrado). */
 export async function baixarTermoDesconto(id: string): Promise<string[]> {
@@ -82,6 +84,25 @@ export function useMultasImportadas(enabled = true) {
     [mutate],
   )
 
+  /** Importa PDFs de notificação do DETRAN (autuação/penalidade); cada PDF vira uma multa ou atualiza a da mesma AIT. */
+  const importNotificacoes = useCallback(
+    async (fonte: MultaFonte, files: File[]): Promise<{ resultados: NotificacaoImportResultado[]; driveError: string | null }> => {
+      const formData = new FormData()
+      formData.append("fonte", fonte)
+      for (const file of files) formData.append("files", file)
+
+      const response = await fetch(MULTAS_NOTIFICACAO_PDF_URL, { method: "POST", body: formData })
+      const payload = await response.json().catch(() => null)
+      if (!response.ok) {
+        throw new Error(payload?.error || "Não foi possível importar a notificação.")
+      }
+
+      await mutate({ store: normalizeMultasImportStore(payload.store) }, { revalidate: false })
+      return { resultados: (payload.resultados ?? []) as NotificacaoImportResultado[], driveError: payload.driveError ?? null }
+    },
+    [mutate],
+  )
+
   const removeImport = useCallback(
     async (fonte: MultaFonte) => {
       const response = await fetch(`${MULTAS_IMPORT_SWR_KEY}?fonte=${fonte}`, { method: "DELETE" })
@@ -139,6 +160,7 @@ export function useMultasImportadas(enabled = true) {
     error: error instanceof Error ? error.message : null,
     isLoading,
     importFile,
+    importNotificacoes,
     removeImport,
     saveMulta,
     restaurarMulta,

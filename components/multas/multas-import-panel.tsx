@@ -9,6 +9,7 @@ import {
   CircleDollarSign,
   Download,
   FileSpreadsheet,
+  FileText,
   Gauge,
   HandCoins,
   Loader2,
@@ -31,10 +32,12 @@ import { MultasImportTable, formatMultaCurrency, formatMultaDate, type MultaRowA
 import { downloadMultasWorkbook } from "@/lib/multas-import-export"
 import {
   MULTA_FONTE_LABELS,
+  MULTA_FONTES_PDF,
   MULTA_FONTES_SUPORTADAS,
   MULTA_GRAVIDADE_IMPORT_COLORS,
   MULTA_GRAVIDADE_IMPORT_LABELS,
   MULTA_GRAVIDADE_IMPORT_ORDER,
+  MULTA_TIPO_NOTIFICACAO_LABELS,
   MULTA_TRATATIVA_COLORS,
   MULTA_TRATATIVA_DESCRIPTIONS,
   MULTA_TRATATIVA_LABELS,
@@ -46,6 +49,7 @@ import {
   type MultaFonte,
   type MultaImportada,
   type MultaTratativa,
+  type NotificacaoImportResultado,
 } from "@/lib/multas-import-shared"
 
 type PeriodPreset = "todo" | "mes-atual" | "mes-anterior" | "ultimos-30" | "ultimos-90" | "ano-atual" | "personalizado"
@@ -66,7 +70,19 @@ const SECTION_LABEL_CLASS = "text-[0.72rem] font-semibold uppercase tracking-[0.
 
 const FONTE_DESCRIPTIONS: Record<MultaFonte, string> = {
   localiza: "Carros alugados · Relatório de infrações da Localiza",
-  proprio: "Carros próprios · Controle interno de infrações",
+  proprio: "Carros próprios · Notificações do DETRAN",
+}
+
+const SITUACAO_DESCRIPTIONS: Record<MultaFonte, string> = {
+  localiza: "Andamento da indicação junto à locadora",
+  proprio: "Andamento da indicação do condutor junto ao órgão",
+}
+
+const RESULTADO_STATUS: Record<NotificacaoImportResultado["status"], { label: string; className: string }> = {
+  nova: { label: "Nova multa", className: "border-emerald-200 bg-emerald-50 text-emerald-700" },
+  atualizada: { label: "Atualizada", className: "border-sky-200 bg-sky-50 text-sky-700" },
+  duplicada: { label: "Já importada", className: "border-slate-200 bg-slate-50 text-slate-600" },
+  erro: { label: "Erro", className: "border-red-200 bg-red-50 text-red-700" },
 }
 
 const monthlyChartConfig = Object.fromEntries(
@@ -213,7 +229,8 @@ function RankingCard({
 }
 
 export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; canManage: boolean }) {
-  const { store, isLoading, error, warning, importFile, saveMulta, restaurarMulta, patchMulta, deleteMulta } = useMultasImportadas()
+  const { store, isLoading, error, warning, importFile, importNotificacoes, saveMulta, restaurarMulta, patchMulta, deleteMulta } =
+    useMultasImportadas()
   const [periodPreset, setPeriodPreset] = useState<PeriodPreset>("todo")
   const [customStart, setCustomStart] = useState("")
   const [customEnd, setCustomEnd] = useState("")
@@ -225,12 +242,24 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
   const [localPrompt, setLocalPrompt] = useState<{ id: string; placa: string; ait: string } | null>(null)
   const [localValue, setLocalValue] = useState("")
   const [savingLocal, setSavingLocal] = useState(false)
+  const [pdfResultados, setPdfResultados] = useState<NotificacaoImportResultado[] | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const batch = store?.batches[fonte] ?? null
   const allRecords = useMemo(() => getMultasDaFonte(store, fonte), [fonte, store])
   const manuaisCount = useMemo(() => allRecords.filter((record) => record.origem === "manual").length, [allRecords])
   const isSupported = MULTA_FONTES_SUPORTADAS.includes(fonte)
+  const isPdfFonte = MULTA_FONTES_PDF.includes(fonte)
+  const detranInfo = useMemo(() => {
+    const records = allRecords.filter((record) => record.origem === "detran")
+    const ultima = records
+      .flatMap((record) => record.arquivos ?? [])
+      .reduce<{ importadoEm: string; importadoPor: string | null } | null>(
+        (latest, arquivo) => (!latest || arquivo.importadoEm > latest.importadoEm ? arquivo : latest),
+        null,
+      )
+    return { count: records.length, ultima }
+  }, [allRecords])
   const periodRange = useMemo(() => resolvePeriodRange(periodPreset, customStart, customEnd), [customEnd, customStart, periodPreset])
 
   const notifyDriveError = (driveError: string | null) => {
@@ -350,7 +379,8 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
             <DialogTitle>Local da infração</DialogTitle>
             <DialogDescription>
               {localPrompt ? `${localPrompt.placa}${localPrompt.ait ? ` · AIT ${localPrompt.ait}` : ""}. ` : ""}
-              A planilha não traz o local da infração. Informe como está na notificação para sair no termo — ele fica salvo na multa.
+              {fonte === "localiza" ? "A planilha não traz o local da infração." : "O local da infração não foi informado."} Informe como
+              está na notificação para sair no termo — ele fica salvo na multa.
             </DialogDescription>
           </DialogHeader>
           <form
@@ -379,6 +409,42 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
             >
               {savingLocal ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               Salvar e gerar termo
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!pdfResultados} onOpenChange={(open) => !open && setPdfResultados(null)}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Importação das notificações do DETRAN</DialogTitle>
+            <DialogDescription>
+              Confira o resultado de cada PDF. As multas novas entram como &quot;Em tratativa&quot; — abra a multa na lista para tratar
+              (condutor, centro de custo, desconto e termo).
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            {(pdfResultados ?? []).map((item, index) => {
+              const status = RESULTADO_STATUS[item.status]
+              return (
+                <div key={`${item.arquivo}-${index}`} className="flex items-start justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-slate-800" title={item.arquivo}>
+                      {item.placa ? `${item.placa} · AIT ${item.ait}` : item.arquivo}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {item.tipo ? `${MULTA_TIPO_NOTIFICACAO_LABELS[item.tipo]} · ` : ""}
+                      {item.mensagem}
+                    </p>
+                    {item.placa ? <p className="truncate text-[0.7rem] text-slate-400">{item.arquivo}</p> : null}
+                  </div>
+                  <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${status.className}`}>{status.label}</span>
+                </div>
+              )
+            })}
+          </div>
+          <DialogFooter>
+            <Button type="button" className="bg-[#4f8f57] hover:bg-[#437a4a]" onClick={() => setPdfResultados(null)}>
+              Fechar
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -528,6 +594,32 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
     }
   }
 
+  async function handlePdfsSelected(fileList: FileList | null | undefined) {
+    const files = Array.from(fileList ?? [])
+    if (files.length === 0) return
+    setIsImporting(true)
+    try {
+      const { resultados, driveError } = await importNotificacoes(fonte, files)
+      setPdfResultados(resultados)
+      const novas = resultados.filter((item) => item.status === "nova").length
+      const atualizadas = resultados.filter((item) => item.status === "atualizada").length
+      const erros = resultados.filter((item) => item.status === "erro").length
+      toast({
+        title: novas + atualizadas > 0 ? "Notificações importadas" : "Nenhuma multa nova",
+        description: `${novas} nova(s) · ${atualizadas} atualizada(s)${erros ? ` · ${erros} com erro` : ""}.`,
+        variant: erros > 0 && novas + atualizadas === 0 ? "destructive" : undefined,
+      })
+      if (driveError) {
+        toast({ title: "Salvo apenas localmente", description: driveError, variant: "destructive" })
+      }
+    } catch (err) {
+      toast({ title: "Falha na importação", description: err instanceof Error ? err.message : "Erro desconhecido", variant: "destructive" })
+    } finally {
+      setIsImporting(false)
+      if (fileInputRef.current) fileInputRef.current.value = ""
+    }
+  }
+
   async function handleExport() {
     setIsExporting(true)
     try {
@@ -544,7 +636,28 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
     }
   }
 
-  const importButton = canManage && isSupported ? (
+  const importButton = !canManage ? null : isPdfFonte ? (
+    <>
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept=".pdf,application/pdf"
+        className="hidden"
+        onChange={(event) => handlePdfsSelected(event.target.files)}
+      />
+      <Button
+        type="button"
+        className="gap-2 bg-[#4f8f57] hover:bg-[#437a4a]"
+        disabled={isImporting}
+        onClick={() => fileInputRef.current?.click()}
+        title="Selecione um ou mais PDFs de notificação de autuação ou de penalidade"
+      >
+        {isImporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+        Importar multa (PDF)
+      </Button>
+    </>
+  ) : isSupported ? (
     <>
       <input
         ref={fileInputRef}
@@ -569,14 +682,16 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
       <Card className={CARD_CLASS}>
         <CardContent className="flex flex-col items-center gap-4 px-6 py-14 text-center">
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#eef6ea] text-[#4f8f57]">
-            <FileSpreadsheet className="h-7 w-7" />
+            {isPdfFonte ? <FileText className="h-7 w-7" /> : <FileSpreadsheet className="h-7 w-7" />}
           </div>
           <div className="space-y-1">
             <h3 className="text-lg font-semibold text-slate-900">{FONTE_DESCRIPTIONS[fonte]}</h3>
             <p className="mx-auto max-w-xl text-sm text-slate-500">
-              {isSupported
-                ? "Nenhuma planilha importada ainda. Importe o relatório de infrações (.xlsx): as cores das linhas definem o status da tratativa — verde (tratada), azul (em tratativa) e laranja (análise ou perda). Você também pode cadastrar multas manualmente."
-                : "O modelo da planilha de carros próprios ainda não foi configurado. Enquanto isso, cadastre as multas manualmente pelo botão \"Nova multa\"."}
+              {isPdfFonte
+                ? "Nenhuma multa cadastrada ainda. Importe o PDF da notificação que chega do DETRAN (autuação ou penalidade): placa, AIT, data, local, infração, valor e prazos são lidos automaticamente. Você também pode cadastrar multas manualmente."
+                : isSupported
+                  ? "Nenhuma planilha importada ainda. Importe o relatório de infrações (.xlsx): as cores das linhas definem o status da tratativa — verde (tratada), azul (em tratativa) e laranja (análise ou perda). Você também pode cadastrar multas manualmente."
+                  : "O modelo da planilha desta fonte ainda não foi configurado. Enquanto isso, cadastre as multas manualmente pelo botão \"Nova multa\"."}
             </p>
             {error ? <p className="text-sm text-destructive">{error}</p> : null}
           </div>
@@ -606,7 +721,19 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
               <div>
                 <h3 className="text-lg font-semibold text-slate-900">{FONTE_DESCRIPTIONS[fonte]}</h3>
                 <p className="text-xs text-slate-500">
-                  {batch ? (
+                  {isPdfFonte ? (
+                    <>
+                      {detranInfo.count} multa(s) importada(s) do DETRAN
+                      {detranInfo.ultima ? (
+                        <>
+                          {" "}
+                          · última importação em{" "}
+                          {new Date(detranInfo.ultima.importadoEm).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}
+                          {detranInfo.ultima.importadoPor ? ` por ${detranInfo.ultima.importadoPor}` : ""}
+                        </>
+                      ) : null}
+                    </>
+                  ) : batch ? (
                     <>
                       Última importação: <span className="font-medium text-slate-700">{batch.fileName}</span> ·{" "}
                       {new Date(batch.importedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}
@@ -906,7 +1033,7 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
 
         <RankingCard
           title="Situação do processo"
-          description="Andamento da indicação junto à locadora"
+          description={SITUACAO_DESCRIPTIONS[fonte]}
           items={situacoes}
           color="#5b8fd0"
         />

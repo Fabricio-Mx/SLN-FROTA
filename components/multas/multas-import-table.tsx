@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, useState, type ReactNode } from "react"
-import { FileText, Loader2, Pencil, RotateCcw, Search, Trash2 } from "lucide-react"
+import { ExternalLink, FileText, Loader2, Pencil, RotateCcw, Search, Trash2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -14,10 +14,13 @@ import {
   MULTA_GRAVIDADE_IMPORT_COLORS,
   MULTA_GRAVIDADE_IMPORT_LABELS,
   MULTA_GRAVIDADE_IMPORT_ORDER,
+  MULTA_TIPO_NOTIFICACAO_LABELS,
   MULTA_TRATATIVA_COLORS,
   MULTA_TRATATIVA_LABELS,
   MULTA_TRATATIVA_ORDER,
+  isMultaDoSistema,
   normalizeMultaSearchText,
+  notificacaoPdfUrl,
   parseMultaLocalDate,
   type MultaGravidadeImportada,
   type MultaImportada,
@@ -64,6 +67,16 @@ function DescontoValue({ value }: { value: number | null }) {
 }
 
 function OrigemBadge({ record }: { record: MultaImportada }) {
+  if (record.origem === "detran") {
+    return (
+      <span
+        className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0 text-[0.65rem] font-semibold text-amber-700"
+        title="Importada do PDF da notificação do DETRAN"
+      >
+        DETRAN
+      </span>
+    )
+  }
   if (record.origem === "manual") {
     return (
       <span className="rounded-full border border-violet-200 bg-violet-50 px-1.5 py-0 text-[0.65rem] font-semibold text-violet-700">
@@ -349,6 +362,59 @@ function DetailField({ label, value, className }: { label: string; value: ReactN
   )
 }
 
+function DetranSection({ record }: { record: MultaImportada }) {
+  const detran = record.detran
+  const medicaoExtras = [
+    detran?.valorConsiderado ? `considerada ${detran.valorConsiderado}` : "",
+    detran?.limiteRegulamentado ? `limite ${detran.limiteRegulamentado}` : "",
+  ].filter(Boolean)
+  const medicao = detran?.medicaoRealizada
+    ? `${detran.medicaoRealizada}${medicaoExtras.length ? ` (${medicaoExtras.join(", ")})` : ""}`
+    : ""
+
+  return (
+    <section>
+      <h4 className="mb-2 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Notificação do DETRAN</h4>
+      {detran ? (
+        <div className="grid gap-2 sm:grid-cols-3">
+          <DetailField label="Notificação da autuação" value={formatMultaDate(detran.dataNotificacaoAutuacao)} />
+          <DetailField label="Prazo defesa prévia" value={formatMultaDate(detran.prazoDefesaPrevia)} />
+          <DetailField label="Prazo indicação do condutor" value={detran.prazoIndicacao ? formatMultaDate(detran.prazoIndicacao) : "Não se aplica"} />
+          {detran.dataNotificacaoPenalidade || detran.prazoRecurso || detran.vencimentoPenalidade ? (
+            <>
+              <DetailField label="Notificação da penalidade" value={formatMultaDate(detran.dataNotificacaoPenalidade)} />
+              <DetailField label="Prazo de recurso" value={formatMultaDate(detran.prazoRecurso)} />
+              <DetailField label="Vencimento (pagto. c/ desconto)" value={formatMultaDate(detran.vencimentoPenalidade)} />
+            </>
+          ) : null}
+          <DetailField label="Nº RENAINF" value={detran.renainf} />
+          <DetailField label="Órgão (código)" value={detran.codigoOrgao} />
+          <DetailField label="Proprietário" value={detran.proprietario} />
+          {detran.renainfOriginal ? <DetailField label="RENAINF da multa original" value={detran.renainfOriginal} /> : null}
+          {detran.condutorAutuacao ? <DetailField label="Condutor identificado na autuação" value={detran.condutorAutuacao} className="sm:col-span-2" /> : null}
+          {medicao ? <DetailField label="Medição" value={medicao} className="sm:col-span-2" /> : null}
+          {detran.equipamento ? <DetailField label="Equipamento" value={detran.equipamento} /> : null}
+          {detran.observacoesAgente ? (
+            <DetailField label="Observações do agente" value={detran.observacoesAgente} className="sm:col-span-3" />
+          ) : null}
+        </div>
+      ) : null}
+      {(record.arquivos?.length ?? 0) > 0 ? (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {record.arquivos?.map((arquivo) => (
+            <Button key={arquivo.arquivo} asChild type="button" variant="outline" size="sm" className="gap-2">
+              <a href={notificacaoPdfUrl(record.id, arquivo.arquivo)} target="_blank" rel="noreferrer" title={arquivo.nomeOriginal}>
+                <ExternalLink className="h-3.5 w-3.5" />
+                {MULTA_TIPO_NOTIFICACAO_LABELS[arquivo.tipo]} (PDF)
+              </a>
+            </Button>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
 function MultaImportadaDetailDialog({
   record,
   actions,
@@ -389,9 +455,13 @@ function MultaImportadaDetailDialog({
                 <Badge variant="outline">{record.tipoRegistro === "MULTA" ? "Multa" : "Notificação"}</Badge>
                 <OrigemBadge record={record} />
                 <span className="text-xs text-slate-400">
-                  {record.origem === "manual" ? "Cadastrada no sistema" : `Linha ${record.linha} da planilha`}
+                  {record.origem === "detran"
+                    ? "Importada do PDF do DETRAN"
+                    : record.origem === "manual"
+                      ? "Cadastrada no sistema"
+                      : `Linha ${record.linha} da planilha`}
                   {record.editadoEm
-                    ? ` · ${record.origem === "manual" ? "salva" : "editada"} em ${new Date(record.editadoEm).toLocaleString("pt-BR", {
+                    ? ` · ${isMultaDoSistema(record) ? "salva" : "editada"} em ${new Date(record.editadoEm).toLocaleString("pt-BR", {
                         dateStyle: "short",
                         timeStyle: "short",
                       })}${record.editadoPor ? ` por ${record.editadoPor}` : ""}`
@@ -453,6 +523,8 @@ function MultaImportadaDetailDialog({
                 </div>
               </section>
 
+              {record.detran || (record.arquivos?.length ?? 0) > 0 ? <DetranSection record={record} /> : null}
+
               {record.observacoes ? (
                 <section>
                   <h4 className="mb-2 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Observações</h4>
@@ -464,7 +536,7 @@ function MultaImportadaDetailDialog({
             {actions ? (
               <DialogFooter className="flex-wrap gap-2 sm:justify-between">
                 <div className="flex flex-wrap gap-2">
-                  {record.origem === "manual" ? (
+                  {isMultaDoSistema(record) ? (
                     confirmDelete ? (
                       <>
                         <Button

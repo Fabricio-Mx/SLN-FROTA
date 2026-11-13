@@ -5,6 +5,43 @@ export type MultaTratativa = "tratada" | "tratando" | "analise" | "sem_classific
 
 export type MultaGravidadeImportada = "leve" | "media" | "grave" | "gravissima"
 
+/** Tipo do PDF enviado pelo DETRAN: notificação de autuação (NA) ou de penalidade (NP). */
+export type MultaTipoNotificacao = "autuacao" | "penalidade"
+
+/** PDF original da notificação, guardado no Drive (pasta multas/notificacoes) e no espelho local. */
+export type MultaNotificacaoArquivo = {
+  tipo: MultaTipoNotificacao
+  /** Nome do arquivo como foi enviado. */
+  nomeOriginal: string
+  /** Nome com que foi armazenado (único por placa/AIT/tipo). */
+  arquivo: string
+  driveId: string | null
+  importadoEm: string
+  importadoPor: string | null
+}
+
+/** Dados da notificação do DETRAN que não têm campo próprio na multa. Datas "YYYY-MM-DD". */
+export type MultaDadosDetran = {
+  codigoOrgao: string
+  orgaoCompetente: string
+  renainf: string
+  renainfOriginal: string
+  dataNotificacaoAutuacao: string | null
+  prazoDefesaPrevia: string | null
+  prazoIndicacao: string | null
+  dataNotificacaoPenalidade: string | null
+  prazoRecurso: string | null
+  vencimentoPenalidade: string | null
+  medicaoRealizada: string
+  valorConsiderado: string
+  limiteRegulamentado: string
+  /** Condutor identificado pelo agente na autuação (abordagem), quando houver. */
+  condutorAutuacao: string
+  proprietario: string
+  equipamento: string
+  observacoesAgente: string
+}
+
 export type MultaImportada = {
   id: string
   fonte: MultaFonte
@@ -39,15 +76,22 @@ export type MultaImportada = {
   localInfracao?: string
   /** Dia em que o desconto foi enviado ao RH ("YYYY-MM-DD"). */
   envioRhEm?: string | null
-  /** "manual" = cadastrada no sistema; ausente/"planilha" = veio da importação. */
-  origem?: "planilha" | "manual"
+  /** "manual" = cadastrada no sistema; "detran" = importada do PDF da notificação; ausente/"planilha" = veio da planilha. */
+  origem?: "planilha" | "manual" | "detran"
   /** Preenchido quando a multa foi alterada no sistema (as alterações prevalecem sobre a planilha). */
   editadoEm?: string | null
   editadoPor?: string | null
+  /** Dados extras lidos das notificações do DETRAN (multas de carros próprios). */
+  detran?: MultaDadosDetran
+  /** PDFs das notificações (autuação e/ou penalidade) importados para esta multa. */
+  arquivos?: MultaNotificacaoArquivo[]
 }
 
 /** Campos que podem ser informados/alterados pelo formulário de multa. */
-export type MultaCamposEditaveis = Omit<MultaImportada, "id" | "fonte" | "linha" | "corOriginal" | "origem" | "editadoEm" | "editadoPor">
+export type MultaCamposEditaveis = Omit<
+  MultaImportada,
+  "id" | "fonte" | "linha" | "corOriginal" | "origem" | "editadoEm" | "editadoPor" | "detran" | "arquivos"
+>
 
 export type MultaEdicao = {
   campos: Partial<MultaCamposEditaveis>
@@ -68,7 +112,7 @@ export type MultasImportBatch = {
 export type MultasImportStore = {
   version: 1
   batches: Partial<Record<MultaFonte, MultasImportBatch>>
-  /** Multas cadastradas manualmente; nunca são apagadas por uma nova importação. */
+  /** Multas cadastradas manualmente ou importadas do PDF do DETRAN; nunca são apagadas por uma importação de planilha. */
   manuais?: MultaImportada[]
   /** Alterações feitas no sistema sobre multas importadas, por id; reaplicadas após cada importação. */
   edicoes?: Record<string, MultaEdicao>
@@ -81,6 +125,34 @@ export const MULTA_FONTE_LABELS: Record<MultaFonte, string> = {
 
 /** Fontes com modelo de planilha já mapeado no importador. */
 export const MULTA_FONTES_SUPORTADAS: MultaFonte[] = ["localiza"]
+
+/** Fontes atualizadas pela importação dos PDFs de notificação do DETRAN, uma multa por vez. */
+export const MULTA_FONTES_PDF: MultaFonte[] = ["proprio"]
+
+export const MULTA_TIPO_NOTIFICACAO_LABELS: Record<MultaTipoNotificacao, string> = {
+  autuacao: "Notificação de autuação",
+  penalidade: "Notificação de penalidade",
+}
+
+/** Multas guardadas pelo próprio sistema (cadastro manual ou PDF do DETRAN): podem ser editadas direto e excluídas. */
+export function isMultaDoSistema(record: Pick<MultaImportada, "origem">): boolean {
+  return record.origem === "manual" || record.origem === "detran"
+}
+
+/** Resultado da importação de cada PDF de notificação do DETRAN. */
+export type NotificacaoImportResultado = {
+  arquivo: string
+  status: "nova" | "atualizada" | "duplicada" | "erro"
+  mensagem: string
+  recordId?: string
+  placa?: string
+  ait?: string
+  tipo?: MultaTipoNotificacao
+}
+
+export function notificacaoPdfUrl(recordId: string, arquivo: string, download = false): string {
+  return `/api/multas/notificacao-pdf?id=${encodeURIComponent(recordId)}&arquivo=${encodeURIComponent(arquivo)}${download ? "&download=1" : ""}`
+}
 
 export const MULTA_TRATATIVA_LABELS: Record<MultaTratativa, string> = {
   tratada: "Tratada",

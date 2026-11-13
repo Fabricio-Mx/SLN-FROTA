@@ -176,7 +176,7 @@ export async function DELETE(req: Request) {
     const { store } = await loadMultasImportStore()
     const manuais = store.manuais ?? []
     if (!manuais.some((item) => item.id === id)) {
-      return NextResponse.json({ error: "Somente multas cadastradas manualmente podem ser excluídas." }, { status: 400 })
+      return NextResponse.json({ error: "Somente multas cadastradas no sistema (manual ou PDF do DETRAN) podem ser excluídas." }, { status: 400 })
     }
 
     store.manuais = manuais.filter((item) => item.id !== id)

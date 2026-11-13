@@ -21,6 +21,7 @@ import {
   MULTA_TRATATIVA_LABELS,
   MULTA_TRATATIVA_ORDER,
   normalizeMultaSearchText,
+  isMultaDoSistema,
   type MultaCamposEditaveis,
   type MultaFonte,
   type MultaGravidadeImportada,
@@ -270,7 +271,7 @@ export function MultaFormDialog({ open, onOpenChange, fonte, record, sugestoes, 
     }
   }
 
-  const isImportada = !!record && record.origem !== "manual"
+  const isImportada = !!record && !isMultaDoSistema(record)
   const infracaoInfo = infracaoSelecionada ?? (opcoesInfracao.length === 1 ? opcoesInfracao[0] : null)
 
   return (
@@ -282,7 +283,9 @@ export function MultaFormDialog({ open, onOpenChange, fonte, record, sugestoes, 
             {record
               ? isImportada
                 ? "As alterações ficam salvas no sistema e continuam valendo mesmo depois de importar a planilha novamente."
-                : "Multa cadastrada manualmente."
+                : record.origem === "detran"
+                  ? "Multa importada do PDF do DETRAN. Complete a tratativa: condutor, centro de custo, situação e desconto."
+                  : "Multa cadastrada manualmente."
               : `Cadastro manual em ${MULTA_FONTE_LABELS[fonte]}. Multas manuais não são apagadas ao importar a planilha.`}
           </DialogDescription>
         </DialogHeader>
