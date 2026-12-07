@@ -35,6 +35,7 @@ import { useCrlvAnalise } from "@/hooks/use-crlv-analise"
 import { useVehicles } from "@/hooks/use-vehicles"
 import type { Colaborador, DriveFile, Vehicle } from "@/lib/types"
 import { findCrlvFile, getCrlvValidade, type CrlvValidade } from "@/lib/crlv-validade"
+import { getIpvaParcelas } from "@/lib/ipva-parcelas"
 import { downloadCrlvWorkbook } from "@/lib/crlv-export"
 import { isVisibleInFrotaSection } from "@/lib/vehicle-classification"
 
@@ -238,6 +239,50 @@ function ValidadeCell({ validade, analisando }: { validade: CrlvValidade | null 
   )
 }
 
+const MESES_CURTOS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+
+function formatDiaMes(value: Date): string {
+  return `${String(value.getDate()).padStart(2, "0")}/${MESES_CURTOS[value.getMonth()]}`
+}
+
+/** Vencimento de cada parcela do IPVA pelo final da placa (só veículos próprios). */
+function ParcelasIpva({ placa, uf }: { placa: string; uf: string | null | undefined }) {
+  const resultado = getIpvaParcelas(placa, uf)
+
+  if (!resultado.disponivel) {
+    return <div className="mt-2 text-[0.72rem] text-muted-foreground">{resultado.mensagem}</div>
+  }
+
+  return (
+    <div className="mt-2 rounded-md border border-slate-200 bg-slate-50/70 px-2 py-1.5">
+      <div
+        className="text-[0.7rem] font-semibold uppercase tracking-wide text-slate-500"
+        title="Até 5 parcelas: a quantidade depende do valor do IPVA (3 parcelas a partir de 6 UFESPs, 4 a partir de 8 e 5 a partir de 10). A 1ª data também é a da cota única com desconto."
+      >
+        Parcelas IPVA {resultado.exercicio}
+      </div>
+      <div className="mt-1 grid grid-cols-1 gap-x-3 gap-y-0.5 sm:grid-cols-2">
+        {resultado.parcelas.map((parcela) => (
+          <div
+            key={parcela.numero}
+            className={
+              parcela.situacao === "passada"
+                ? "text-[0.72rem] text-slate-400 line-through"
+                : parcela.situacao === "proxima"
+                  ? "text-[0.72rem] font-semibold text-amber-700"
+                  : "text-[0.72rem] text-slate-600"
+            }
+            title={parcela.adiadoDe ? `Adiada de ${parcela.adiadoDe.toLocaleDateString("pt-BR")} (fim de semana/feriado)` : undefined}
+          >
+            Parcela {String(parcela.numero).padStart(2, "0")} · {formatDiaMes(parcela.vencimento)}
+            {parcela.adiadoDe ? "*" : ""}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function DocumentosTable({
   rows,
   colunaTitulo,
@@ -290,6 +335,7 @@ function DocumentosTable({
               {mostrarValidade ? (
                 <TableCell>
                   <ValidadeCell validade={row.validade} analisando={analisando} />
+                  {row.propriedade === "proprio" ? <ParcelasIpva placa={row.titulo} uf={row.validade?.uf} /> : null}
                 </TableCell>
               ) : null}
               <TableCell>

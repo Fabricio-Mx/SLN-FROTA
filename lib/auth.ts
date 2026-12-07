@@ -22,6 +22,7 @@ export {
   canAddColaboradores,
   canManageMultas,
   canEditMultaRhStatus,
+  canManageSinistros,
   canManageFornecedores,
   canApproveOrdemServico,
 } from "@/lib/auth-shared"

@@ -6,7 +6,7 @@ import Link from "next/link"
 import { ArrowRight, CalendarRange, Car, CircleDollarSign, Fuel, Plus, Search, Sparkles, Users } from "lucide-react"
 import { toast } from "@/hooks/use-toast"
 import type { AppUser, UserRole } from "@/lib/types"
-import { canAddColaboradores, canAddVehicles, canApproveOrdemServico, canManageFornecedores, canManageMultas, hasMasterAccess } from "@/lib/auth-shared"
+import { canAddColaboradores, canAddVehicles, canApproveOrdemServico, canManageFornecedores, canManageMultas, canManageSinistros, hasMasterAccess } from "@/lib/auth-shared"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -44,6 +44,7 @@ import {
 import { FuelDataProvider, useOptionalFuelDataContext } from "@/components/fuel/fuel-data-provider"
 import { FuelStatusAlert } from "@/components/fuel/fuel-status-alert"
 import { MultasWorkspace } from "@/components/multas/multas-workspace"
+import { SinistrosWorkspace } from "@/components/sinistros/sinistros-workspace"
 import { useVehicles } from "@/hooks/use-vehicles"
 import { refreshColaboradores, useColaboradores } from "@/hooks/use-colaboradores"
 import { useDriverLinks } from "@/hooks/use-driver-links"
@@ -1020,6 +1021,14 @@ function FleetDashboardContent({ initialUser, initialSection }: Required<FleetDa
       return (
         <div className="w-full">
           <MultasWorkspace canManage={canManageMultas(userRole)} />
+        </div>
+      )
+    }
+
+    if (resolvedInitialSection === "sinistros") {
+      return (
+        <div className="w-full">
+          <SinistrosWorkspace canManage={canManageSinistros(userRole)} />
         </div>
       )
     }

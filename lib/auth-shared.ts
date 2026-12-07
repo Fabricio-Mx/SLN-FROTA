@@ -74,6 +74,10 @@ export function canManageMultas(role: UserRole): boolean {
   return role !== "consulta" && role !== "administrativo_rh"
 }
 
+export function canManageSinistros(role: UserRole): boolean {
+  return role !== "consulta" && role !== "administrativo_rh"
+}
+
 export function canEditMultaRhStatus(role: UserRole): boolean {
   return role !== "consulta"
 }
