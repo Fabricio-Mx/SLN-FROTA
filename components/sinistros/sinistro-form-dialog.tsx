@@ -118,7 +118,7 @@ function AnexoPicker({
   disabled: boolean
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
-  const Icon = tipo === "imagem" ? ImagePlus : tipo === "bo" ? FileText : Paperclip
+  const Icon = tipo === "imagem" ? ImagePlus : tipo === "bo" || tipo === "avs" ? FileText : Paperclip
 
   return (
     <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-3">
@@ -259,7 +259,7 @@ export function SinistroFormDialog({ open, onOpenChange, record, onSubmit, onRem
         <DialogHeader>
           <DialogTitle>{record ? `Editar sinistro · ${record.placa}` : "Novo sinistro"}</DialogTitle>
           <DialogDescription>
-            Registre o que aconteceu, os dados do terceiro envolvido e anexe as fotos, o BO e a CNH do terceiro.
+            Registre o que aconteceu, os dados do terceiro envolvido e anexe as fotos, o BO, o AVS e as CNHs do condutor e do terceiro.
           </DialogDescription>
         </DialogHeader>
 
@@ -404,7 +404,7 @@ export function SinistroFormDialog({ open, onOpenChange, record, onSubmit, onRem
           </Section>
 
           <Section title="Anexos">
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               {SINISTRO_ANEXO_TIPOS.map((tipo) => (
                 <AnexoPicker
                   key={tipo}

@@ -1,5 +1,6 @@
 import type { Borders, Font } from "exceljs"
 import type { CrlvStatus, CrlvValidade } from "@/lib/crlv-validade"
+import { getIpvaParcelas, type IpvaParcela, type IpvaParcelas } from "@/lib/ipva-parcelas"
 
 export type CrlvExportRecord = {
   placa: string
@@ -65,13 +66,46 @@ function detalheLabel(record: CrlvExportRecord): string {
   return avisos.join(" • ")
 }
 
-const COLUMNS: Array<{
+const IPVA_PARCELAS = 5
+
+function parcelasDe(record: CrlvExportRecord): IpvaParcelas {
+  return getIpvaParcelas(record.placa, record.validade?.uf)
+}
+
+function parcela(record: CrlvExportRecord, index: number): IpvaParcela | null {
+  const resultado = parcelasDe(record)
+  return resultado.disponivel ? (resultado.parcelas[index] ?? null) : null
+}
+
+type Column = {
   header: string
   width: number
   align?: "left" | "center" | "right"
   format?: string
+  /** Índice da parcela do IPVA, para colorir a próxima e as já vencidas. */
+  parcelaIndex?: number
   value: (record: CrlvExportRecord, index: number) => unknown
-}> = [
+}
+
+function buildColumns(exercicioIpva: number | null): Column[] {
+  const sufixo = exercicioIpva ? ` IPVA ${exercicioIpva}` : " IPVA"
+  const parcelas: Column[] = Array.from({ length: IPVA_PARCELAS }, (_, index) => ({
+    header: `PARCELA ${String(index + 1).padStart(2, "0")}${sufixo}`,
+    width: 13,
+    align: "center",
+    format: "dd/mm/yyyy",
+    parcelaIndex: index,
+    value: (record: CrlvExportRecord) => {
+      const resultado = parcelasDe(record)
+      if (!resultado.disponivel) return index === 0 ? resultado.mensagem : "-"
+      return toExcelDate(resultado.parcelas[index]?.vencimento ?? null) ?? "-"
+    },
+  }))
+
+  return [...BASE_COLUMNS.slice(0, -1), ...parcelas, BASE_COLUMNS[BASE_COLUMNS.length - 1]]
+}
+
+const BASE_COLUMNS: Column[] = [
   { header: "Nº", width: 6, align: "center", value: (_record, index) => index + 1 },
   { header: "PLACA", width: 13, align: "center", value: (record) => record.placa },
   { header: "MODELO", width: 34, value: (record) => record.modelo || "-" },
@@ -99,6 +133,11 @@ export async function downloadCrlvWorkbook({ title, filtroLabel, records }: Expo
   const workbook = new ExcelJS.Workbook()
   workbook.creator = "SLN Frota"
   workbook.created = new Date()
+
+  const exercicioIpva =
+    sorted.map(parcelasDe).find((item): item is Extract<IpvaParcelas, { disponivel: true }> => item.disponivel)?.exercicio ?? null
+  const COLUMNS = buildColumns(exercicioIpva)
+  const detalheColumn = COLUMNS.length
 
   const headerRowNumber = 7
   const worksheet = workbook.addWorksheet("CRLV Próprios", {
@@ -217,7 +256,7 @@ export async function downloadCrlvWorkbook({ title, filtroLabel, records }: Expo
   // Linhas
   sorted.forEach((record, recordIndex) => {
     const row = worksheet.getRow(headerRowNumber + 1 + recordIndex)
-    row.height = 20
+    row.height = 22
     const zebra = recordIndex % 2 === 1 ? "FFF8FAFC" : "FFFFFFFF"
     const situacao = SITUACAO[situacaoDe(record)]
 
@@ -229,6 +268,23 @@ export async function downloadCrlvWorkbook({ title, filtroLabel, records }: Expo
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: zebra } }
       cell.alignment = { vertical: "middle", horizontal: column.align ?? "left", indent: column.align ? 0 : 1 }
       if (column.format) cell.numFmt = column.format
+
+      if (column.parcelaIndex !== undefined) {
+        const item = parcela(record, column.parcelaIndex)
+        if (item?.situacao === "proxima") {
+          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: SITUACAO.vencendo.fill } }
+          cell.font = font({ size: 10, bold: true, color: { argb: SITUACAO.vencendo.font } })
+        } else if (item?.situacao === "passada") {
+          cell.font = font({ size: 10, strike: true, color: { argb: "FF94A3B8" } })
+        }
+        if (item?.adiadoDe) {
+          cell.note = `Adiada de ${item.adiadoDe.toLocaleDateString("pt-BR")} (fim de semana/feriado)`
+        }
+        if (!parcelasDe(record).disponivel && column.parcelaIndex === 0) {
+          cell.font = font({ size: 9, italic: true, color: { argb: "FF64748B" } })
+          cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true }
+        }
+      }
     })
 
     row.getCell(2).font = font({ size: 10, bold: true })
@@ -243,7 +299,7 @@ export async function downloadCrlvWorkbook({ title, filtroLabel, records }: Expo
     if (status === "vencido" || status === "vencendo") {
       row.getCell(6).font = font({ size: 10, bold: true, color: { argb: situacao.font } })
       row.getCell(7).font = font({ size: 10, bold: true, color: { argb: situacao.font } })
-      row.getCell(9).font = font({ size: 10, color: { argb: situacao.font } })
+      row.getCell(detalheColumn).font = font({ size: 10, color: { argb: situacao.font } })
     }
   })
 
@@ -262,10 +318,13 @@ export async function downloadCrlvWorkbook({ title, filtroLabel, records }: Expo
   const legendCell = worksheet.getCell(`A${legendRowNumber}`)
   legendCell.value =
     "Validade calculada pelo exercício do CRLV, final da placa e calendário de licenciamento do Detran da UF (SP, MG ou PR). " +
-    "\"Vencendo\" = vence nos próximos 30 dias. DIAS negativos indicam dias em atraso."
+    "\"Vencendo\" = vence nos próximos 30 dias. DIAS negativos indicam dias em atraso. " +
+    "Parcelas do IPVA pelo final da placa (calendário Sefaz-SP): a parcela 01 é também a data da cota única com 3% de desconto; " +
+    "a quantidade de parcelas depende do valor do IPVA (3 a partir de 6 UFESPs, 4 a partir de 8, 5 a partir de 10). " +
+    "Em destaque: próxima parcela. Riscadas: já vencidas. Datas em fim de semana/feriado já estão no próximo dia útil (ver comentário na célula)."
   legendCell.font = font({ size: 9, italic: true, color: { argb: "FF64748B" } })
   legendCell.alignment = { wrapText: true, vertical: "top" }
-  worksheet.getRow(legendRowNumber).height = 30
+  worksheet.getRow(legendRowNumber).height = 48
 
   const buffer = await workbook.xlsx.writeBuffer()
   const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })

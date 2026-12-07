@@ -20,15 +20,17 @@ export const SINISTRO_RESPONSABILIDADE_LABELS: Record<SinistroResponsabilidade, 
   compartilhada: "Compartilhada",
 }
 
-export type SinistroAnexoTipo = "imagem" | "bo" | "cnh_terceiro"
+export type SinistroAnexoTipo = "imagem" | "bo" | "avs" | "cnh_condutor" | "cnh_terceiro"
 
 export const SINISTRO_ANEXO_LABELS: Record<SinistroAnexoTipo, string> = {
   imagem: "Fotos do sinistro",
   bo: "Boletim de ocorrência (BO)",
+  avs: "AVS (aviso de sinistro)",
+  cnh_condutor: "CNH do nosso condutor",
   cnh_terceiro: "CNH do terceiro",
 }
 
-export const SINISTRO_ANEXO_TIPOS: SinistroAnexoTipo[] = ["imagem", "bo", "cnh_terceiro"]
+export const SINISTRO_ANEXO_TIPOS: SinistroAnexoTipo[] = ["imagem", "bo", "avs", "cnh_condutor", "cnh_terceiro"]
 
 /** Tipos de arquivo aceitos nos anexos (fotos e PDF). */
 export const SINISTRO_ANEXO_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "application/pdf"]

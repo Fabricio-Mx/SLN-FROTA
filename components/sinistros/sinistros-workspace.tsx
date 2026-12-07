@@ -327,8 +327,13 @@ export function SinistrosWorkspace({ canManage }: { canManage: boolean }) {
           ) : (
             filtered.map((item) => {
               const fotos = item.anexos.filter((anexo) => anexo.tipo === "imagem").length
-              const temBo = item.anexos.some((anexo) => anexo.tipo === "bo")
-              const temCnh = item.anexos.some((anexo) => anexo.tipo === "cnh_terceiro")
+              const tem = (tipo: string) => item.anexos.some((anexo) => anexo.tipo === tipo)
+              const documentos = [
+                { label: "BO", ok: tem("bo") },
+                { label: "AVS", ok: tem("avs") },
+                { label: "CNH condutor", ok: tem("cnh_condutor") },
+                { label: "CNH terceiro", ok: tem("cnh_terceiro") },
+              ]
               return (
                 <div
                   key={item.id}
@@ -360,8 +365,11 @@ export function SinistrosWorkspace({ canManage }: { canManage: boolean }) {
                       <span className="flex items-center gap-1">
                         <Camera className="h-3 w-3" /> {fotos} foto{fotos === 1 ? "" : "s"}
                       </span>
-                      <span className={temBo ? "text-emerald-700" : ""}>BO {temBo ? "anexado" : "pendente"}</span>
-                      <span className={temCnh ? "text-emerald-700" : ""}>CNH {temCnh ? "anexada" : "pendente"}</span>
+                      {documentos.map((doc) => (
+                        <span key={doc.label} className={doc.ok ? "text-emerald-700" : ""} title={doc.ok ? "Anexado" : "Pendente"}>
+                          {doc.ok ? "✓" : "○"} {doc.label}
+                        </span>
+                      ))}
                     </div>
                   </button>
                   <div className="flex shrink-0 gap-1">
