@@ -2,7 +2,7 @@
 
 import Image from "next/image"
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
-import { AlertCircle, CheckCircle2, CircleDashed, Database, HardDrive, Sparkles, Truck } from "lucide-react"
+import { AlertTriangle, Check, Database, HardDrive, ShieldCheck, Truck, type LucideIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 
@@ -10,7 +10,6 @@ const DASHBOARD_BOOT_STORAGE_KEY = "dashboard-entry-boot-complete"
 
 function readBootCompletionFlag() {
   if (typeof window === "undefined") return false
-
   try {
     return window.sessionStorage.getItem(DASHBOARD_BOOT_STORAGE_KEY) === "1"
   } catch {
@@ -20,773 +19,620 @@ function readBootCompletionFlag() {
 
 function writeBootCompletionFlag() {
   if (typeof window === "undefined") return
-
   try {
     window.sessionStorage.setItem(DASHBOARD_BOOT_STORAGE_KEY, "1")
   } catch {
-    // Ignore storage failures so the dashboard can still render.
+    // Sem sessionStorage o painel abre do mesmo jeito.
   }
 }
 
-type BootServiceState = {
+type BootStatus = "pending" | "loading" | "ok" | "error"
+
+type BootService = {
+  key: string
   label: string
-  ok: boolean | null
+  icon: LucideIcon
+  endpoint: string
+  status: BootStatus
   message: string
   loadingMessage: string
   successMessage: string
   errorFallbackMessage: string
 }
 
-type DashboardEntryGateProps = {
-  children: React.ReactNode
-}
-
-const INITIAL_SERVICES: BootServiceState[] = [
+const INITIAL_SERVICES: BootService[] = [
   {
-    label: "Supabase",
-    ok: null,
-    message: "Aguardando validação.",
-    loadingMessage: "Carregando Supabase.",
-    successMessage: "Carregamento concluído com sucesso.",
-    errorFallbackMessage: "Falha ao validar Supabase.",
+    key: "supabase",
+    label: "Banco de dados",
+    icon: Database,
+    endpoint: "/api/health/supabase",
+    status: "pending",
+    message: "Aguardando",
+    loadingMessage: "Conectando à base principal",
+    successMessage: "Conectado",
+    errorFallbackMessage: "Falha ao conectar ao banco",
   },
   {
-    label: "Google Drive",
-    ok: null,
-    message: "Aguardando validação.",
-    loadingMessage: "Carregando Google Drive.",
-    successMessage: "Carregamento concluído com sucesso.",
-    errorFallbackMessage: "Conta do Drive não carregada.",
+    key: "drive",
+    label: "Arquivos",
+    icon: HardDrive,
+    endpoint: "/api/health/drive",
+    status: "pending",
+    message: "Aguardando",
+    loadingMessage: "Sincronizando o Google Drive",
+    successMessage: "Drive sincronizado",
+    errorFallbackMessage: "Conta do Drive não carregada",
   },
   {
+    key: "backup",
     label: "Backup",
-    ok: null,
-    message: "Aguardando validação.",
-    loadingMessage: "Validando rotina de backup.",
-    successMessage: "Backup pronto para gravar no Drive.",
-    errorFallbackMessage: "Falha ao validar a rotina de backup.",
+    icon: ShieldCheck,
+    endpoint: "/api/health/backup",
+    status: "pending",
+    message: "Aguardando",
+    loadingMessage: "Validando a rotina de backup",
+    successMessage: "Backup protegido",
+    errorFallbackMessage: "Falha ao validar o backup",
   },
   {
-    label: "Dados do painel",
-    ok: null,
-    message: "Aguardando validação.",
-    loadingMessage: "Carregando dados do painel.",
-    successMessage: "Carregamento concluído com sucesso.",
-    errorFallbackMessage: "Falha ao validar os dados do painel.",
+    key: "dados",
+    label: "Painel da frota",
+    icon: Truck,
+    endpoint: "/api/health/dashboard-data",
+    status: "pending",
+    message: "Aguardando",
+    loadingMessage: "Carregando veículos e indicadores",
+    successMessage: "Dados carregados",
+    errorFallbackMessage: "Falha ao carregar os dados",
   },
 ]
 
-function getServiceIcon(label: string) {
-  if (label === "Supabase") return Database
-  if (label === "Google Drive") return HardDrive
-  if (label === "Backup") return HardDrive
-  return Truck
+const cloneServices = () => INITIAL_SERVICES.map((service) => ({ ...service }))
+
+// ---------------------------------------------------------------------------------------------------------------
+// Progresso contínuo
+//
+// Cada etapa ocupa 1/N do mostrador. Enquanto a etapa carrega, o alvo avança devagar (curva exponencial) até 90% do
+// trecho dela, então o ponteiro nunca para; quando a etapa termina, o alvo salta para o fim do trecho e o ponteiro
+// alcança com suavização (amortecimento exponencial) num único loop de animação, sem reiniciar a cada mudança.
+
+function computeTarget(services: BootService[], activeSince: number, now: number, ready: boolean) {
+  if (ready) return 1
+  const slot = 1 / services.length
+  let target = 0
+  services.forEach((service, index) => {
+    if (service.status === "ok" || service.status === "error") target = Math.max(target, (index + 1) * slot)
+    if (service.status === "loading") {
+      const elapsed = Math.max(0, now - activeSince) / 1000
+      target = Math.max(target, index * slot + slot * 0.9 * (1 - Math.exp(-elapsed / 1.1)))
+    }
+  })
+  return Math.min(1, target)
 }
 
-function getGaugeTargetProgress(services: BootServiceState[]) {
-  const completedCount = services.filter((service) => service.ok === true).length
-  const hasActiveService = services.some((service) => service.ok === null && service.message === service.loadingMessage)
+// ---------------------------------------------------------------------------------------------------------------
+// Geometria dos mostradores (0° = para cima, sentido horário)
 
-  if (hasActiveService) {
-    return Math.min(0.96, (completedCount + 0.82) / services.length)
-  }
-
-  return completedCount / services.length
+function polar(cx: number, cy: number, r: number, angle: number) {
+  const radians = ((angle - 90) * Math.PI) / 180
+  // Arredonda: servidor e navegador podem diferir na última casa do seno/cosseno e quebrar a hidratação.
+  return { x: Math.round((cx + r * Math.cos(radians)) * 100) / 100, y: Math.round((cy + r * Math.sin(radians)) * 100) / 100 }
 }
 
-function getProgressSummary(progress: number, activeService: BootServiceState | undefined, isComplete: boolean, hasError: boolean) {
-  if (hasError) {
-    return "Carregamento concluído com avisos. Revendo integrações do sistema."
-  }
-
-  if (isComplete) {
-    return "Tudo pronto. Preparando a abertura do painel."
-  }
-
-  if (progress < 0.18) {
-    return "Preparando ambiente e iniciando validações."
-  }
-
-  if (progress < 0.52) {
-    return activeService?.message || "Conectando os serviços principais da operação."
-  }
-
-  if (progress < 0.84) {
-    return activeService?.message || "Conferindo dados e integrações da frota."
-  }
-
-  return "Finalizando verificações e organizando o painel inicial."
+function arcPath(cx: number, cy: number, r: number, start: number, end: number) {
+  const a = polar(cx, cy, r, start)
+  const b = polar(cx, cy, r, end)
+  const large = Math.abs(end - start) > 180 ? 1 : 0
+  const sweep = end > start ? 1 : 0
+  return `M ${a.x.toFixed(2)} ${a.y.toFixed(2)} A ${r} ${r} 0 ${large} ${sweep} ${b.x.toFixed(2)} ${b.y.toFixed(2)}`
 }
 
-function getProgressHeadline(progress: number, activeService: BootServiceState | undefined, isComplete: boolean, hasError: boolean) {
-  if (hasError) {
-    return "Revisando integrações da operação"
+const TACH = { cx: 500, cy: 236, r: 178, start: -135, end: 135, maxRpm: 8, redFrom: 6.5 }
+/** 100% de carregamento leva o ponteiro até 7 mil rpm, já entrando na faixa vermelha. */
+const TACH_RPM_AT_FULL = 7
+/** Raio do arco de progresso: por dentro dos números para não encobri-los. */
+const PROGRESS_R = 92
+const rpmToAngle = (rpm: number) => TACH.start + (rpm / TACH.maxRpm) * (TACH.end - TACH.start)
+
+function Tachometer({ progress, jitter }: { progress: number; jitter: number }) {
+  const { cx, cy, r } = TACH
+  const needleAngle = rpmToAngle(progress * TACH_RPM_AT_FULL) + jitter
+  const percent = Math.round(progress * 100)
+
+  const ticks = []
+  for (let step = 0; step <= TACH.maxRpm * 5; step += 1) {
+    const rpm = step / 5
+    const isMajor = step % 5 === 0
+    const angle = rpmToAngle(rpm)
+    const outer = polar(cx, cy, r - 14, angle)
+    const inner = polar(cx, cy, r - (isMajor ? 40 : 26), angle)
+    ticks.push(
+      <line
+        key={step}
+        x1={inner.x}
+        y1={inner.y}
+        x2={outer.x}
+        y2={outer.y}
+        stroke={rpm >= TACH.redFrom ? "#ff3b30" : "#f4f6f8"}
+        strokeWidth={isMajor ? 5 : 2.2}
+        strokeLinecap="round"
+        opacity={isMajor ? 1 : 0.75}
+      />,
+    )
   }
 
-  if (isComplete) {
-    return "Painel pronto para abrir"
-  }
+  return (
+    <g>
+      {/* Aro cromado e mostrador */}
+      <circle cx={cx} cy={cy} r={r + 22} fill="url(#chrome)" />
+      <circle cx={cx} cy={cy} r={r + 12} fill="#05080a" />
+      <circle cx={cx} cy={cy} r={r + 6} fill="url(#face)" stroke="rgba(255,255,255,0.08)" strokeWidth={2} />
 
-  if (activeService?.label === "Supabase") {
-    return "Conectando a base principal"
-  }
+      {/* Faixa vermelha */}
+      <path d={arcPath(cx, cy, r - 6, rpmToAngle(TACH.redFrom), TACH.end)} stroke="#e11d1d" strokeWidth={16} fill="none" opacity={0.95} />
+      {/* Trilho e arco de progresso */}
+      <path d={arcPath(cx, cy, PROGRESS_R, TACH.start, TACH.end)} stroke="rgba(255,255,255,0.07)" strokeWidth={8} fill="none" strokeLinecap="round" />
+      {progress > 0.002 ? (
+        <path
+          d={arcPath(cx, cy, PROGRESS_R, TACH.start, rpmToAngle(progress * TACH_RPM_AT_FULL))}
+          stroke="#39ff7a"
+          strokeWidth={8}
+          fill="none"
+          strokeLinecap="round"
+          filter="url(#glow)"
+        />
+      ) : null}
 
-  if (activeService?.label === "Google Drive") {
-    return "Sincronizando arquivos da operação"
-  }
+      {ticks}
+      {Array.from({ length: TACH.maxRpm + 1 }, (_, rpm) => {
+        const point = polar(cx, cy, r - 66, rpmToAngle(rpm))
+        return (
+          <text
+            key={rpm}
+            x={point.x}
+            y={point.y}
+            fill={rpm >= 7 ? "#ff3b30" : "#ffffff"}
+            fontSize={30}
+            fontWeight={700}
+            textAnchor="middle"
+            dominantBaseline="central"
+          >
+            {rpm}
+          </text>
+        )
+      })}
+      <text x={cx} y={cy - 38} fill="rgba(255,255,255,0.78)" fontSize={14} fontWeight={600} letterSpacing={1.5} textAnchor="middle">
+        RPM x1000
+      </text>
 
-  if (activeService?.label === "Backup") {
-    return "Validando proteção e rotina de backup"
-  }
+      {/* Ponteiro */}
+      <g transform={`rotate(${needleAngle} ${cx} ${cy})`} filter="url(#glow)">
+        <path d={`M ${cx - 5} ${cy + 18} L ${cx - 1.6} ${cy - r + 26} L ${cx + 1.6} ${cy - r + 26} L ${cx + 5} ${cy + 18} Z`} fill="#3dff80" />
+      </g>
+      <circle cx={cx} cy={cy} r={20} fill="url(#hub)" stroke="#2a3036" strokeWidth={3} />
 
-  if (activeService?.label === "Dados do painel") {
-    return "Montando a visão inicial da frota"
-  }
-
-  if (progress < 0.22) {
-    return "Preparando ambiente da frota"
-  }
-
-  if (progress < 0.7) {
-    return "Verificando integrações essenciais"
-  }
-
-  return "Finalizando carregamento do painel"
+      <text x={cx} y={cy + 132} fill="#ffffff" fontSize={progress >= 0.995 ? 46 : 52} fontWeight={800} textAnchor="middle" style={{ fontVariantNumeric: "tabular-nums" }}>
+        {percent}
+        <tspan fontSize={28} dx={3}>
+          %
+        </tspan>
+      </text>
+    </g>
+  )
 }
 
-function getGaugeSegmentProgress(progress: number, startFraction: number, endFraction: number) {
-  const normalized = (progress - startFraction) / (endFraction - startFraction)
-  return Math.min(1, Math.max(0, normalized))
+type SideGauge = {
+  cx: number
+  cy: number
+  r: number
+  /** Ângulo do mínimo e do máximo. */
+  from: number
+  to: number
+  /** Trecho de alerta (0..1) e cor. */
+  alert: [number, number]
+  minLabel: string
+  maxLabel: string
+  icon: "fuel" | "temp"
 }
 
-function polarToCartesian(centerX: number, centerY: number, radius: number, angleInDegrees: number) {
-  const angleInRadians = ((angleInDegrees - 90) * Math.PI) / 180
-  const x = centerX + radius * Math.cos(angleInRadians)
-  const y = centerY + radius * Math.sin(angleInRadians)
+function SmallGauge({ gauge, value }: { gauge: SideGauge; value: number }) {
+  const { cx, cy, r, from, to } = gauge
+  const angleAt = (fraction: number) => from + fraction * (to - from)
+  const needle = angleAt(value)
+  const ticks = Array.from({ length: 9 }, (_, index) => {
+    const fraction = index / 8
+    const angle = angleAt(fraction)
+    const outer = polar(cx, cy, r - 10, angle)
+    const inner = polar(cx, cy, r - (index % 2 === 0 ? 30 : 20), angle)
+    const inAlert = fraction >= gauge.alert[0] && fraction <= gauge.alert[1]
+    return (
+      <line
+        key={index}
+        x1={inner.x}
+        y1={inner.y}
+        x2={outer.x}
+        y2={outer.y}
+        stroke={inAlert ? "#ff3b30" : "#f4f6f8"}
+        strokeWidth={index % 2 === 0 ? 4.5 : 2.4}
+        strokeLinecap="round"
+      />
+    )
+  })
+  const minPoint = polar(cx, cy, r - 50, angleAt(0))
+  const maxPoint = polar(cx, cy, r - 50, angleAt(1))
+  const iconPoint = polar(cx, cy, r * 0.42, angleAt(0.5) + 180)
 
-  return {
-    x: Number(x.toFixed(3)),
-    y: Number(y.toFixed(3)),
-  }
+  return (
+    <g>
+      <circle cx={cx} cy={cy} r={r + 16} fill="url(#chrome)" />
+      <circle cx={cx} cy={cy} r={r + 8} fill="#05080a" />
+      <circle cx={cx} cy={cy} r={r + 3} fill="url(#face)" />
+      <path
+        d={arcPath(cx, cy, r - 6, angleAt(Math.min(gauge.alert[0], gauge.alert[1])), angleAt(Math.max(gauge.alert[0], gauge.alert[1])))}
+        stroke="#e11d1d"
+        strokeWidth={10}
+        fill="none"
+      />
+      {ticks}
+      <text x={minPoint.x} y={minPoint.y} fill="#ffffff" fontSize={24} fontWeight={700} textAnchor="middle" dominantBaseline="central">
+        {gauge.minLabel}
+      </text>
+      <text x={maxPoint.x} y={maxPoint.y} fill="#ffffff" fontSize={24} fontWeight={700} textAnchor="middle" dominantBaseline="central">
+        {gauge.maxLabel}
+      </text>
+
+      {gauge.icon === "fuel" ? (
+        <g transform={`translate(${iconPoint.x - 13} ${iconPoint.y - 15})`} fill="none" stroke="#ffffff" strokeWidth={2.6} strokeLinejoin="round">
+          <rect x={0} y={0} width={16} height={28} rx={2} />
+          <rect x={3.5} y={4} width={9} height={8} rx={1} fill="#ffffff" />
+          <path d="M16 10 h4 a3 3 0 0 1 3 3 v9 a2.5 2.5 0 0 0 5 0 v-12 l-4 -4" />
+        </g>
+      ) : (
+        <g transform={`translate(${iconPoint.x - 14} ${iconPoint.y - 16})`} fill="none" stroke="#ffffff" strokeWidth={2.6} strokeLinecap="round">
+          <path d="M14 0 v18" />
+          <circle cx={14} cy={21} r={4} fill="#ffffff" />
+          <path d="M14 5 h6 M14 10 h6 M14 15 h6" />
+          <path d="M0 29 q3.5 -3 7 0 t7 0 t7 0 t7 0" />
+        </g>
+      )}
+
+      <g transform={`rotate(${needle} ${cx} ${cy})`} filter="url(#glow)">
+        <path d={`M ${cx - 3.5} ${cy + 10} L ${cx - 1.2} ${cy - r + 18} L ${cx + 1.2} ${cy - r + 18} L ${cx + 3.5} ${cy + 10} Z`} fill="#3dff80" />
+      </g>
+      <circle cx={cx} cy={cy} r={12} fill="url(#hub)" stroke="#2a3036" strokeWidth={2} />
+    </g>
+  )
 }
 
-function describeArc(centerX: number, centerY: number, radius: number, startAngle: number, endAngle: number) {
-  const start = polarToCartesian(centerX, centerY, radius, endAngle)
-  const end = polarToCartesian(centerX, centerY, radius, startAngle)
-  const largeArcFlag = endAngle - startAngle <= 180 ? "0" : "1"
+const FUEL: SideGauge = { cx: 190, cy: 262, r: 112, from: -150, to: -30, alert: [0, 0.22], minLabel: "E", maxLabel: "F", icon: "fuel" }
+const TEMP: SideGauge = { cx: 810, cy: 262, r: 112, from: 150, to: 30, alert: [0.78, 1], minLabel: "C", maxLabel: "H", icon: "temp" }
 
-  return ["M", start.x, start.y, "A", radius, radius, 0, largeArcFlag, 0, end.x, end.y].join(" ")
+function InstrumentCluster({ progress, jitter }: { progress: number; jitter: number }) {
+  return (
+    <svg viewBox="0 0 1000 470" className="h-full w-full" role="img" aria-label={`Carregando o sistema: ${Math.round(progress * 100)}%`}>
+      <defs>
+        <radialGradient id="face" cx="50%" cy="38%" r="70%">
+          <stop offset="0%" stopColor="#1a2026" />
+          <stop offset="60%" stopColor="#0a0e11" />
+          <stop offset="100%" stopColor="#030506" />
+        </radialGradient>
+        <radialGradient id="hub" cx="40%" cy="35%" r="70%">
+          <stop offset="0%" stopColor="#5b646d" />
+          <stop offset="100%" stopColor="#101417" />
+        </radialGradient>
+        <linearGradient id="chrome" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#f4f6f8" />
+          <stop offset="30%" stopColor="#6b737b" />
+          <stop offset="55%" stopColor="#d7dce1" />
+          <stop offset="100%" stopColor="#2d3338" />
+        </linearGradient>
+        <linearGradient id="bezel" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#1b2024" />
+          <stop offset="100%" stopColor="#07090b" />
+        </linearGradient>
+        <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+          <feGaussianBlur stdDeviation="5" result="blur" />
+          <feMerge>
+            <feMergeNode in="blur" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
+        <filter id="halo" x="-20%" y="-20%" width="140%" height="140%">
+          <feGaussianBlur stdDeviation="18" />
+        </filter>
+      </defs>
+
+      {/* Moldura do painel com luz verde por trás */}
+      <path
+        d="M 60 300 C 40 170 150 110 300 120 C 360 40 640 40 700 120 C 850 110 960 170 940 300 C 925 400 850 420 760 400 L 240 400 C 150 420 75 400 60 300 Z"
+        fill="none"
+        stroke="#22ff6a"
+        strokeWidth={10}
+        opacity={0.25 + progress * 0.35}
+        filter="url(#halo)"
+      />
+      <path
+        d="M 60 300 C 40 170 150 110 300 120 C 360 40 640 40 700 120 C 850 110 960 170 940 300 C 925 400 850 420 760 400 L 240 400 C 150 420 75 400 60 300 Z"
+        fill="url(#bezel)"
+        stroke="#3a4249"
+        strokeWidth={3}
+      />
+
+      <SmallGauge gauge={FUEL} value={progress} />
+      <SmallGauge gauge={TEMP} value={0.12 + progress * 0.58} />
+      <Tachometer progress={progress} jitter={jitter} />
+    </svg>
+  )
 }
 
-function buildArcPath(centerX: number, centerY: number, radius: number, startAngle: number, endAngle: number) {
-  const normalizedEnd = endAngle >= startAngle ? endAngle : endAngle + 360
-  const segments: string[] = []
-  let currentStart = startAngle
+// ---------------------------------------------------------------------------------------------------------------
 
-  while (normalizedEnd - currentStart > 179.999) {
-    segments.push(describeArc(centerX, centerY, radius, currentStart, currentStart + 179.999))
-    currentStart += 179.999
-  }
-
-  segments.push(describeArc(centerX, centerY, radius, currentStart, normalizedEnd))
-  return segments.join(" ")
+function BootSteps({ services, progress }: { services: BootService[]; progress: number }) {
+  const slot = 1 / services.length
+  return (
+    <ol className="grid w-full max-w-3xl grid-cols-2 gap-x-2 gap-y-4 sm:grid-cols-4">
+      {services.map((service, index) => {
+        const Icon = service.icon
+        const fill = Math.min(1, Math.max(0, (progress - index * slot) / slot))
+        const isLast = index === services.length - 1
+        return (
+          <li key={service.key} className="relative flex flex-col items-center text-center">
+            {!isLast ? (
+              <span className="absolute left-[calc(50%+1.6rem)] right-[calc(-50%+1.6rem)] top-[1.3rem] hidden h-[3px] overflow-hidden rounded-full bg-white/10 sm:block">
+                <span
+                  className="block h-full rounded-full bg-[#39ff7a] shadow-[0_0_10px_#39ff7a]"
+                  style={{ width: `${service.status === "ok" || service.status === "error" ? 100 : 0}%`, transition: "width 500ms ease-out" }}
+                />
+              </span>
+            ) : null}
+            <span
+              className={cn(
+                "relative flex h-[2.6rem] w-[2.6rem] items-center justify-center rounded-full border-2 transition-all duration-500",
+                service.status === "ok" && "border-[#39ff7a] bg-[#0f2a18] text-[#5dff95] shadow-[0_0_18px_rgba(57,255,122,0.55)]",
+                service.status === "loading" && "border-[#39ff7a] bg-[#0b160f] text-[#9dffbf] shadow-[0_0_22px_rgba(57,255,122,0.45)]",
+                service.status === "pending" && "border-white/20 bg-white/5 text-white/45",
+                service.status === "error" && "border-amber-400 bg-amber-950/50 text-amber-300 shadow-[0_0_18px_rgba(251,191,36,0.4)]",
+              )}
+            >
+              {service.status === "loading" ? (
+                <svg className="absolute -inset-[5px] h-[calc(100%+10px)] w-[calc(100%+10px)] animate-spin motion-reduce:animate-none" viewBox="0 0 50 50">
+                  <circle cx="25" cy="25" r="23" fill="none" stroke="#39ff7a" strokeWidth="2.5" strokeLinecap="round" strokeDasharray={`${20 + fill * 100} 200`} />
+                </svg>
+              ) : null}
+              {service.status === "ok" ? <Check className="h-5 w-5" strokeWidth={3} /> : service.status === "error" ? <AlertTriangle className="h-5 w-5" /> : <Icon className="h-5 w-5" />}
+            </span>
+            <span className={cn("mt-2 text-sm font-semibold", service.status === "pending" ? "text-white/45" : "text-white")}>{service.label}</span>
+            <span
+              className={cn(
+                "mt-0.5 line-clamp-2 max-w-[11rem] text-[0.72rem] leading-snug",
+                service.status === "error" ? "text-amber-300" : service.status === "loading" ? "text-[#9dffbf]" : "text-white/45",
+              )}
+              title={service.message}
+            >
+              {service.message}
+            </span>
+          </li>
+        )
+      })}
+    </ol>
+  )
 }
 
 function DashboardBootScreen({
   services,
   progress,
+  jitter,
   isComplete,
   hasError,
   onContinue,
   onRetry,
 }: {
-  services: BootServiceState[]
+  services: BootService[]
   progress: number
+  jitter: number
   isComplete: boolean
   hasError: boolean
   onContinue: () => void
   onRetry: () => void
 }) {
-  const gaugeStartAngle = 224
-  const gaugeSweep = 272
-  const gaugeEndAngle = gaugeStartAngle + gaugeSweep
-  const needleRotation = gaugeStartAngle + progress * gaugeSweep
-  const activeService = services.find((service) => service.ok === null && service.message === service.loadingMessage)
-  const activeServiceIndex = services.findIndex((service) => service.ok === null && service.message === service.loadingMessage)
-  const progressPercent = Math.min(100, Math.max(0, progress * 100))
-  const progressLabel = isComplete || progressPercent >= 99.95 ? "100%" : `${progressPercent.toFixed(1)}%`
-  const progressSummary = getProgressSummary(progress, activeService, isComplete, hasError)
-  const progressHeadline = getProgressHeadline(progress, activeService, isComplete, hasError)
-  const gaugeSegments = [
-    {
-      key: "cool",
-      path: buildArcPath(180, 180, 126, gaugeStartAngle, 286),
-      baseColor: "rgba(88,220,255,0.26)",
-      activeColor: "#7debff",
-      glowColor: "rgba(88,220,255,0.48)",
-      progress: getGaugeSegmentProgress(progress, 0, 62 / gaugeSweep),
-    },
-    {
-      key: "warm",
-      path: buildArcPath(180, 180, 126, 286, 345),
-      baseColor: "rgba(240,215,93,0.24)",
-      activeColor: "#ffe580",
-      glowColor: "rgba(240,215,93,0.4)",
-      progress: getGaugeSegmentProgress(progress, 62 / gaugeSweep, 121 / gaugeSweep),
-    },
-    {
-      key: "hot",
-      path: buildArcPath(180, 180, 126, 345, 32),
-      baseColor: "rgba(240,147,48,0.22)",
-      activeColor: "#ffb76a",
-      glowColor: "rgba(240,147,48,0.4)",
-      progress: getGaugeSegmentProgress(progress, 121 / gaugeSweep, 168 / gaugeSweep),
-    },
-    {
-      key: "redline",
-      path: buildArcPath(180, 180, 126, 32, 136),
-      baseColor: "rgba(239,79,57,0.2)",
-      activeColor: "#ff7a66",
-      glowColor: "rgba(239,79,57,0.4)",
-      progress: getGaugeSegmentProgress(progress, 168 / gaugeSweep, 1),
-    },
-  ]
-  const gaugeLabels = [
-    { label: "0", angle: 224, radius: 114, size: 31, color: "#b2f3ff" },
-    { label: "1", angle: 248, radius: 114, size: 31, color: "#b2f3ff" },
-    { label: "2", angle: 272, radius: 114, size: 31, color: "#b2f3ff" },
-    { label: "3", angle: 298, radius: 114, size: 31, color: "#b2f3ff" },
-    { label: "4", angle: 323, radius: 112, size: 31, color: "#eef8aa" },
-    { label: "5", angle: 348, radius: 109, size: 31, color: "#fff0a2" },
-    { label: "6", angle: 14, radius: 111, size: 31, color: "#ffe58b" },
-    { label: "7", angle: 40, radius: 111, size: 26, color: "#ffc278" },
-    { label: "8", angle: 60, radius: 114, size: 28, color: "#ff9672" },
-    { label: "9", angle: 87, radius: 116, size: 28, color: "#ff7f69" },
-    { label: "10", angle: 118, radius: 120, size: 28, color: "#ff7362" },
-  ]
+  const active = services.find((service) => service.status === "loading")
+  const subtitle = hasError
+    ? "Algumas integrações responderam com aviso. Veja abaixo."
+    : isComplete
+      ? "Tudo pronto. Abrindo o painel."
+      : active
+        ? `${active.loadingMessage}…`
+        : "Aguarde, estamos preparando tudo para você."
 
   return (
-    <div className="relative min-h-[100dvh] overflow-x-hidden overflow-y-auto bg-[radial-gradient(circle_at_top,#f5f8ef_0%,#ffffff_52%,#eef6e7_100%)]">
-      <div className="absolute left-0 top-0 h-[34vh] w-[68vw] rounded-br-[3.5rem] bg-[linear-gradient(135deg,#76b521_0%,#65a41b_50%,#8acb35_100%)] shadow-[0_20px_50px_rgba(91,145,32,0.28)]" />
-      <div className="absolute left-[20%] top-0 h-[40vh] w-24 rotate-[40deg] bg-white/90 shadow-[0_0_24px_rgba(255,255,255,0.45)]" />
-      <div className="absolute right-0 bottom-0 h-[28vh] w-[32vw] rounded-tl-[3rem] bg-[linear-gradient(135deg,#6fb51d_0%,#5ca117_80%,#8ccb36_100%)]" />
-      <div className="absolute right-[4%] top-[6%] h-40 w-40 rounded-full border-[20px] border-[#dff0c9]/60" />
-      <div className="absolute right-[1%] top-[18%] h-28 w-28 rounded-full border-[14px] border-[#eef8e2]/70" />
-      <div className="absolute left-[-6%] bottom-[8%] h-64 w-64 rounded-full border-[26px] border-[#dbeec1]/55" />
-      <div className="absolute left-[14%] bottom-[-4%] h-52 w-52 rounded-full border-[20px] border-[#e6f4d6]/60" />
+    <div className="relative flex h-[100dvh] w-full flex-col items-center justify-center gap-[clamp(0.75rem,3.5dvh,2.5rem)] overflow-hidden bg-[radial-gradient(ellipse_at_50%_35%,#14201a_0%,#070b09_55%,#020403_100%)] px-4 py-[clamp(0.75rem,3dvh,2rem)] text-white">
+      {/* Faixas verdes nos cantos */}
+      <div className="pointer-events-none absolute -left-24 -top-24 h-64 w-64 rotate-45 bg-[linear-gradient(90deg,transparent_0%,#1f8a3c_45%,#39ff7a_50%,#1f8a3c_55%,transparent_100%)] opacity-60 blur-[1px]" />
+      <div className="pointer-events-none absolute -bottom-24 -right-24 h-64 w-64 rotate-45 bg-[linear-gradient(90deg,transparent_0%,#1f8a3c_45%,#39ff7a_50%,#1f8a3c_55%,transparent_100%)] opacity-60 blur-[1px]" />
+      <div
+        className="pointer-events-none absolute left-1/2 top-[30%] h-[40dvh] w-[70vw] -translate-x-1/2 rounded-full bg-[#39ff7a] blur-[120px]"
+        style={{ opacity: 0.05 + progress * 0.1 }}
+      />
 
-      <div className="relative mx-auto flex min-h-[100dvh] w-full items-start justify-center px-3 py-3 sm:px-4 sm:py-4 lg:items-center lg:px-6 lg:py-5 xl:px-8">
-        <div className="relative min-h-[calc(100dvh-0.75rem)] w-full max-w-[92rem] overflow-hidden rounded-[1.75rem] border border-[#d8e7c0] bg-white/92 shadow-[0_28px_70px_rgba(73,103,30,0.16)] backdrop-blur sm:min-h-[calc(100dvh-2rem)] sm:rounded-[2.1rem] lg:max-h-[calc(100dvh-2rem)]">
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_28%_18%,rgba(219,239,190,0.36),transparent_34%),radial-gradient(circle_at_62%_44%,rgba(255,241,203,0.18),transparent_28%),linear-gradient(180deg,rgba(255,255,255,0.95),rgba(248,251,242,0.92))]" />
-          <div className="absolute -left-[12%] top-[7%] h-[20rem] w-[52rem] rotate-[-33deg] rounded-[3.4rem] bg-[linear-gradient(135deg,#7cbc22_0%,#69a91b_65%,#89cd34_100%)] shadow-[0_24px_60px_rgba(91,145,32,0.24)]" />
-          <div className="absolute left-[17%] top-[-5%] h-[16rem] w-16 rotate-[40deg] bg-white/92 shadow-[0_0_28px_rgba(255,255,255,0.5)]" />
-          <div className="absolute -right-[10%] bottom-[-6%] h-[18rem] w-[30rem] rotate-[-28deg] rounded-[3rem] bg-[linear-gradient(135deg,#73b71d_0%,#5ea117_70%,#8bce37_100%)] shadow-[0_18px_40px_rgba(91,145,32,0.22)]" />
-          <div className="absolute right-[24%] bottom-[-10%] h-[14rem] w-16 rotate-[44deg] bg-white/90 shadow-[0_0_26px_rgba(255,255,255,0.45)]" />
-          <div className="absolute inset-y-0 left-0 w-[36%] bg-[linear-gradient(180deg,rgba(244,251,236,0.52)_0%,rgba(255,255,255,0.16)_100%)]" />
-          <div className="absolute inset-y-0 right-0 w-[36%] bg-[linear-gradient(180deg,rgba(255,255,255,0.28)_0%,rgba(255,255,255,0.12)_100%)]" />
-          <div className="absolute right-[7%] top-[22%] h-[2px] w-64 rotate-[28deg] rounded-full bg-[#edc58c] shadow-[0_0_14px_rgba(231,153,40,0.32)]" />
-          <div className="absolute right-[11%] top-[32%] h-[2px] w-72 rotate-[-18deg] rounded-full bg-[#efcf9c] shadow-[0_0_14px_rgba(231,153,40,0.24)]" />
-          <div className="absolute right-[8%] top-[48%] h-[2px] w-80 rotate-[36deg] rounded-full bg-[#efcf9c] shadow-[0_0_14px_rgba(231,153,40,0.22)]" />
-          <div className="absolute right-[12%] bottom-[20%] h-[2px] w-72 rotate-[-32deg] rounded-full bg-[#efcf9c] shadow-[0_0_14px_rgba(231,153,40,0.2)]" />
+      <div className="relative z-10 flex items-center gap-3">
+        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white p-1 shadow-[0_0_24px_rgba(57,255,122,0.25)]">
+          <Image src="/images/sln-logo.png" alt="SLN" width={36} height={36} className="h-8 w-8 object-contain" priority />
+        </span>
+        <span className="text-left leading-tight">
+          <span className="block text-sm font-bold tracking-wide">SLN</span>
+          <span className="block text-[0.65rem] uppercase tracking-[0.3em] text-white/55">Gestão de frota</span>
+        </span>
+      </div>
 
-          <div className="relative h-full px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6 xl:px-10">
-            <div className="absolute left-[2rem] top-[1.5rem] hidden w-[10rem] xl:block">
-              <div className="rounded-[1.6rem] bg-white p-4 shadow-[0_16px_40px_rgba(15,23,42,0.12)]">
-                <div className="flex justify-center">
-                  <Image src="/images/sln-logo.png" alt="SLN" width={84} height={84} className="h-20 w-20 object-contain" priority />
-                </div>
-              </div>
-              <div className="mt-5 flex items-center justify-center gap-3 text-[#7aae32]">
-                <div className="h-px w-8 bg-[#d7e9bd]" />
-                <Truck className="h-5 w-5" />
-                <div className="h-px w-8 bg-[#d7e9bd]" />
-              </div>
-              <div className="mt-3 text-center text-[#1d2437]">
-                <p className="text-[1.15rem] font-semibold leading-6">Sistema de</p>
-                <p className="text-[1.15rem] font-semibold leading-6">Gestão de Frota</p>
-              </div>
-            </div>
+      {/* Mostradores: limitados pela largura e pela altura da janela para caber em monitores pequenos */}
+      <div className="relative z-10 aspect-[1000/470] w-[min(94vw,60rem,calc(44dvh*1000/470))]">
+        <InstrumentCluster progress={progress} jitter={jitter} />
+      </div>
 
-            <div className="pointer-events-none absolute right-[8%] top-[20%] hidden h-[18rem] w-[19rem] xl:block">
-              <div className="absolute left-[52%] top-[8%] h-2.5 w-2.5 rounded-full bg-[#f0aa39] shadow-[0_0_14px_rgba(240,170,57,0.7)]" />
-              <div className="absolute left-[10%] top-[72%] h-2.5 w-2.5 rounded-full bg-[#f0aa39] shadow-[0_0_14px_rgba(240,170,57,0.7)]" />
-              <div className="absolute left-[36%] top-[92%] h-2.5 w-2.5 rounded-full bg-[#f0aa39] shadow-[0_0_14px_rgba(240,170,57,0.7)]" />
-              <div className="absolute right-[14%] bottom-[18%] h-2.5 w-2.5 rounded-full bg-[#f0aa39] shadow-[0_0_14px_rgba(240,170,57,0.7)]" />
-              <div className="absolute left-[54%] top-[20%] grid grid-cols-12 gap-[3px] opacity-75">
-                {Array.from({ length: 120 }).map((_, index) => {
-                  const row = Math.floor(index / 12)
-                  const col = index % 12
-                  const mask = [
-                    "001111110000",
-                    "011111111100",
-                    "111111111110",
-                    "111111111111",
-                    "111111111110",
-                    "011111111100",
-                    "001111111000",
-                    "000111110000",
-                    "000111100000",
-                    "000111000000",
-                  ][row] ?? "000000000000"
-
-                  return (
-                    <span
-                      key={`map-dot-${index}`}
-                      className={cn(
-                        "h-[5px] w-[5px] rounded-full",
-                        mask[col] === "1" ? "bg-[#7ea83e]" : "bg-transparent"
-                      )}
-                    />
-                  )
-                })}
-              </div>
-            </div>
-
-            <div className="relative mx-auto flex h-full w-full max-w-[74rem] flex-col pt-1 pb-2 sm:pt-2 sm:pb-3 lg:pt-3 lg:pb-4">
-              <div className="relative z-10 flex w-full flex-col items-center justify-center gap-3 sm:gap-4 lg:flex-1 lg:gap-5">
-                <div className="relative flex h-[14rem] w-[14rem] items-center justify-center sm:h-[17rem] sm:w-[17rem] md:h-[19rem] md:w-[19rem] lg:h-[21rem] lg:w-[21rem] xl:h-[24rem] xl:w-[24rem]">
-                  <svg viewBox="0 0 360 360" className="h-full w-full overflow-visible drop-shadow-[0_30px_44px_rgba(15,23,42,0.34)]">
-                    <defs>
-                      <radialGradient id="gaugeFace" cx="50%" cy="40%" r="68%">
-                        <stop offset="0%" stopColor="#172637" />
-                        <stop offset="48%" stopColor="#09131f" />
-                        <stop offset="100%" stopColor="#03070d" />
-                      </radialGradient>
-                      <radialGradient id="centerGlow" cx="50%" cy="50%" r="50%">
-                        <stop offset="0%" stopColor="rgba(255,129,39,0.30)" />
-                        <stop offset="58%" stopColor="rgba(255,129,39,0.08)" />
-                        <stop offset="100%" stopColor="rgba(255,129,39,0)" />
-                      </radialGradient>
-                      <linearGradient id="rimOuter" x1="0" x2="1" y1="0" y2="1">
-                        <stop offset="0%" stopColor="#f7fbff" />
-                        <stop offset="18%" stopColor="#98a2af" />
-                        <stop offset="48%" stopColor="#dce2ea" />
-                        <stop offset="78%" stopColor="#5f6978" />
-                        <stop offset="100%" stopColor="#f7fafc" />
-                      </linearGradient>
-                      <linearGradient id="rimInner" x1="0" x2="1" y1="0" y2="1">
-                        <stop offset="0%" stopColor="#3d4654" />
-                        <stop offset="45%" stopColor="#8c97a8" />
-                        <stop offset="100%" stopColor="#252d39" />
-                      </linearGradient>
-                      <linearGradient id="needleGradient" x1="0" x2="0" y1="0" y2="1">
-                        <stop offset="0%" stopColor="#ffe2a2" />
-                        <stop offset="38%" stopColor="#ff9b33" />
-                        <stop offset="100%" stopColor="#df4b1f" />
-                      </linearGradient>
-                      <linearGradient id="needleCore" x1="0" x2="0" y1="0" y2="1">
-                        <stop offset="0%" stopColor="#ffdba4" />
-                        <stop offset="100%" stopColor="#ff7a20" />
-                      </linearGradient>
-                      <filter id="needleGlow" x="-50%" y="-50%" width="200%" height="200%">
-                        <feGaussianBlur stdDeviation="4" result="coloredBlur" />
-                        <feMerge>
-                          <feMergeNode in="coloredBlur" />
-                          <feMergeNode in="SourceGraphic" />
-                        </feMerge>
-                      </filter>
-                      <filter id="softGlow" x="-50%" y="-50%" width="200%" height="200%">
-                        <feGaussianBlur stdDeviation="8" />
-                      </filter>
-                      <filter id="gaugeArcGlow" x="-50%" y="-50%" width="200%" height="200%">
-                        <feGaussianBlur stdDeviation="5" result="arcGlowBlur" />
-                        <feMerge>
-                          <feMergeNode in="arcGlowBlur" />
-                          <feMergeNode in="SourceGraphic" />
-                        </feMerge>
-                      </filter>
-                    </defs>
-
-                    <circle cx="180" cy="180" r="171" fill="url(#rimOuter)" />
-                    <circle cx="180" cy="180" r="160" fill="url(#rimInner)" />
-                    <circle cx="180" cy="180" r="150" fill="#1e2633" stroke="#6d7787" strokeWidth="3" />
-                    <circle cx="180" cy="180" r="144" fill="url(#gaugeFace)" />
-                    <circle cx="180" cy="180" r="138" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="1.5" />
-                    <circle cx="180" cy="180" r="92" fill="url(#centerGlow)" opacity="0.85" />
-                    <ellipse cx="142" cy="118" rx="58" ry="24" fill="rgba(121,192,255,0.18)" filter="url(#softGlow)" />
-
-                    {gaugeSegments.map((segment) => (
-                      <g key={segment.key}>
-                        <path d={segment.path} fill="none" stroke={segment.baseColor} strokeWidth="15" strokeLinecap="round" />
-                        <path
-                          d={segment.path}
-                          fill="none"
-                          stroke={segment.glowColor}
-                          strokeWidth="19"
-                          strokeLinecap="round"
-                          pathLength={1}
-                          strokeDasharray={`${segment.progress} 1`}
-                          strokeDashoffset={1 - segment.progress}
-                          filter="url(#gaugeArcGlow)"
-                          opacity={0.95}
-                        />
-                        <path
-                          d={segment.path}
-                          fill="none"
-                          stroke={segment.activeColor}
-                          strokeWidth="15"
-                          strokeLinecap="round"
-                          pathLength={1}
-                          strokeDasharray={`${segment.progress} 1`}
-                          strokeDashoffset={1 - segment.progress}
-                        />
-                      </g>
-                    ))}
-                    <path d={buildArcPath(180, 180, 132, gaugeStartAngle, gaugeEndAngle)} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="1.4" strokeDasharray="1.5 9" />
-
-                    {Array.from({ length: 76 }).map((_, index) => {
-                      const angle = gaugeStartAngle + index * (gaugeSweep / 75)
-                      const normalizedAngle = angle % 360
-                      const isMajor = index % 7 === 0
-                      const isMedium = !isMajor && index % 2 === 0
-                      const outer = polarToCartesian(180, 180, 132, angle)
-                      const inner = polarToCartesian(180, 180, isMajor ? 92 : isMedium ? 101 : 108, angle)
-                      const color = normalizedAngle <= 286 || normalizedAngle >= gaugeStartAngle ? "#96ebff" : normalizedAngle <= 345 ? "#ffe780" : normalizedAngle <= 32 ? "#ffb55b" : "#ff7158"
-
-                      return (
-                        <line
-                          key={`tick-${angle}`}
-                          x1={inner.x}
-                          y1={inner.y}
-                          x2={outer.x}
-                          y2={outer.y}
-                          stroke={color}
-                          strokeWidth={isMajor ? 3.4 : isMedium ? 2 : 1.3}
-                          strokeLinecap="round"
-                          opacity={isMajor ? 1 : 0.9}
-                        />
-                      )
-                    })}
-
-                    {gaugeLabels.map(({ label, angle, radius, size, color }) => {
-                      const point = polarToCartesian(180, 180, radius, angle)
-
-                      return (
-                        <text
-                          key={`label-${label}`}
-                          x={point.x}
-                          y={point.y}
-                          fill={color}
-                          fontSize={size}
-                          fontWeight="700"
-                          fontStyle="italic"
-                          stroke="rgba(7,14,24,0.8)"
-                          strokeWidth="5"
-                          paintOrder="stroke fill"
-                          textAnchor="middle"
-                          dominantBaseline="central"
-                        >
-                          {label}
-                        </text>
-                      )
-                    })}
-
-                    <text x="180" y="138" fill="rgba(255,255,255,0.72)" fontSize="14" letterSpacing="1.4" textAnchor="middle">
-                      RPM x 1000
-                    </text>
-                    <text x="262" y="204" fill="#ff5a42" fontSize="13" fontWeight="700" textAnchor="middle">
-                      REDLINE
-                    </text>
-
-                    <g transform={`rotate(${needleRotation} 180 180)`} filter="url(#needleGlow)">
-                      <circle cx="180" cy="180" r="12" fill="rgba(255,150,54,0.22)" />
-                      <path d="M 180 76 L 187 178 L 180 190 L 173 178 Z" fill="url(#needleGradient)" />
-                      <path d="M 180 87 L 184 177 L 180 186 L 176 177 Z" fill="url(#needleCore)" />
-                      <path d="M 180 183 L 230 191 L 180 174 Z" fill="#5a2417" opacity="0.9" />
-                    </g>
-
-                    <circle cx="180" cy="180" r="23" fill="#1f2631" stroke="#5c6776" strokeWidth="5" />
-                    <circle cx="180" cy="180" r="14" fill="#ff8627" stroke="#ffd28a" strokeWidth="2" />
-                    <circle cx="180" cy="180" r="7" fill="#ffe1b8" opacity="0.92" />
-                  </svg>
-                </div>
-
-                <div className="w-full max-w-[34rem] rounded-[1.4rem] border border-[#deead0] bg-white/92 px-4 py-3 text-center shadow-[0_16px_34px_rgba(88,119,44,0.10)] backdrop-blur sm:rounded-[1.7rem] sm:px-5 sm:py-4 lg:rounded-[2rem] lg:px-6">
-                  <p className="text-[0.68rem] font-semibold uppercase tracking-[0.24em] text-[#6a8f30] sm:text-xs lg:text-sm lg:tracking-[0.32em]">Sistema de gestao de frota</p>
-                  <p className="mt-2 text-[1.15rem] font-semibold uppercase tracking-tight text-[#1b2234] sm:text-[1.35rem] md:text-[1.55rem] xl:text-[1.8rem]">{progressHeadline}</p>
-                  <div className="mt-3 inline-flex max-w-full items-center gap-2 rounded-full border border-[#d7e6bf] bg-[#f8fbf2] px-3 py-2 text-xs text-slate-600 sm:gap-3 sm:px-4 sm:text-sm lg:px-5">
-                    <CircleDashed className="h-4.5 w-4.5 animate-spin text-[#7cb342]" />
-                    <span className="truncate">{progressSummary}</span>
-                  </div>
-                  <p className="mt-3 text-[1.7rem] font-bold tabular-nums text-[#1b2234] sm:text-[2rem] xl:text-[2.3rem]">{progressLabel}</p>
-                </div>
-              </div>
-
-              <div className="mt-2 w-full rounded-[1.5rem] border border-[#e0ebd1] bg-white/84 p-3 shadow-[0_12px_30px_rgba(88,119,44,0.08)] backdrop-blur sm:p-4 lg:mt-3 lg:max-w-[68rem] lg:self-center lg:rounded-[2rem]">
-                <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
-                  {services.map((service, index) => {
-                    const Icon = getServiceIcon(service.label)
-                    const isActive = index === activeServiceIndex
-                    const stateIcon = service.ok == null ? (
-                      <Sparkles className="h-4 w-4 text-[#7aa63d]" />
-                    ) : service.ok ? (
-                      <CheckCircle2 className="h-4 w-4 text-[#5f8828]" />
-                    ) : (
-                      <AlertCircle className="h-4 w-4 text-[#c05621]" />
-                    )
-
-                    return (
-                      <div
-                        key={service.label}
-                        className={cn(
-                          "rounded-[1.1rem] border px-3 py-3 transition-all duration-300 sm:px-4",
-                          isActive
-                            ? "border-[#9fcb57] bg-[linear-gradient(180deg,#ffffff_0%,#f4faea_100%)] shadow-[0_14px_28px_rgba(124,179,66,0.18)] ring-1 ring-[#d8ebb6]"
-                            : service.ok == null
-                              ? "border-[#dce8ce] bg-white"
-                              : service.ok
-                                ? "border-[#d7e8bf] bg-[#f6fbef]"
-                                : "border-[#f1c8ba] bg-[#fff4ee]"
-                        )}
-                      >
-                        <div className="flex items-start gap-3">
-                          <div
-                            className={cn(
-                              "mt-0.5 flex h-9 w-9 items-center justify-center rounded-full sm:h-10 sm:w-10",
-                              isActive
-                                ? "bg-[#edf8da] text-[#6da12f] shadow-[0_0_0_6px_rgba(210,233,170,0.45)]"
-                                : "bg-[#eef5e3] text-[#679b29]"
-                            )}
-                          >
-                            <Icon className={cn("h-4.5 w-4.5 sm:h-5 sm:w-5", isActive ? "animate-pulse" : "")} />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 text-[0.82rem] font-semibold text-slate-800 sm:text-sm">
-                              <span>{index + 1}. {service.label}</span>
-                              {stateIcon}
-                              {isActive ? <span className="rounded-full bg-[#ebf6d8] px-2 py-0.5 text-[0.62rem] font-bold uppercase tracking-[0.14em] text-[#6b982f]">Em andamento</span> : null}
-                            </div>
-                            <p className={cn("mt-1 text-xs sm:text-sm", isActive ? "text-[#567127]" : "text-slate-500")}>{service.message}</p>
-                          </div>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-
-                <div
-                  className={cn(
-                    "mt-3 rounded-[1.15rem] border px-3 py-3 text-xs font-medium sm:mt-4 sm:rounded-2xl sm:px-4 sm:text-sm",
-                    hasError
-                      ? "border-[#f0c4b4] bg-[#fff4ef] text-[#9a3412]"
-                      : isComplete
-                        ? "border-[#d5e7bf] bg-[#f5faee] text-[#4d6f22]"
-                        : "border-[#e7eedc] bg-[#fafcf7] text-slate-600"
-                  )}
-                >
-                  {hasError
-                    ? "Carregamento concluido com avisos. Revise os servicos abaixo antes de seguir."
-                    : isComplete
-                      ? "Carregamento concluido sem erros."
-                      : "Carregando informacoes iniciais do sistema..."}
-                </div>
-
-                {hasError ? (
-                  <div className="mt-4 flex flex-wrap gap-3">
-                    <Button type="button" onClick={onRetry} className="rounded-xl bg-[#7CB342] text-white hover:bg-[#6d9d39]">
-                      Tentar novamente
-                    </Button>
-                    <Button type="button" variant="outline" onClick={onContinue} className="rounded-xl border-[#d7dfeb] bg-white text-slate-700">
-                      Continuar mesmo assim
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-            </div>
-          </div>
+      <div className="relative z-10 flex w-full flex-col items-center gap-[clamp(0.75rem,2.5dvh,1.75rem)]">
+        <div className="text-center" aria-live="polite">
+          <h1 className="text-[clamp(1.3rem,3.4dvh,2.1rem)] font-extrabold italic tracking-tight">
+            {hasError ? (
+              <>
+                Carregado <span className="text-amber-300">com avisos</span>
+              </>
+            ) : isComplete ? (
+              <>
+                Sistema <span className="text-[#39ff7a]">pronto</span>
+              </>
+            ) : (
+              <>
+                Carregando o <span className="text-[#39ff7a] drop-shadow-[0_0_12px_rgba(57,255,122,0.6)]">sistema</span>…
+              </>
+            )}
+          </h1>
+          <p className="mt-1 text-[clamp(0.8rem,1.9dvh,1rem)] text-white/70">{subtitle}</p>
         </div>
+
+        <BootSteps services={services} progress={progress} />
+
+        {hasError ? (
+          <div className="flex flex-wrap justify-center gap-3">
+            <Button type="button" onClick={onRetry} className="rounded-xl bg-[#2fbf5a] text-white hover:bg-[#28a74f]">
+              Tentar novamente
+            </Button>
+            <Button type="button" variant="outline" onClick={onContinue} className="rounded-xl border-white/20 bg-white/5 text-white hover:bg-white/10 hover:text-white">
+              Continuar mesmo assim
+            </Button>
+          </div>
+        ) : null}
       </div>
     </div>
   )
 }
 
-export function DashboardEntryGate({ children }: DashboardEntryGateProps) {
+export function DashboardEntryGate({ children }: { children: React.ReactNode }) {
   const startedRef = useRef(false)
-  const animationFrameRef = useRef<number | null>(null)
-  const bootScreenExitTimeoutRef = useRef<number | null>(null)
-  const animatedProgressRef = useRef(0)
   const hasCompletedInSession = useSyncExternalStore(
     () => () => {},
     readBootCompletionFlag,
-    () => false
+    () => false,
   )
   const [hasCompletedBoot, setHasCompletedBoot] = useState(false)
   const [hasError, setHasError] = useState(false)
   const [retryToken, setRetryToken] = useState(0)
-  const [services, setServices] = useState<BootServiceState[]>(INITIAL_SERVICES)
-  const [animatedProgress, setAnimatedProgress] = useState(0)
+  const [services, setServices] = useState<BootService[]>(cloneServices)
+  const [progress, setProgress] = useState(0)
+  const [jitter, setJitter] = useState(0)
   const isReady = hasCompletedInSession || hasCompletedBoot
   const [showBootScreen, setShowBootScreen] = useState(() => !isReady)
-  const targetProgress = isReady || hasError ? 1 : getGaugeTargetProgress(services)
+
+  const servicesRef = useRef(services)
+  const activeSinceRef = useRef(0)
+  const readyRef = useRef(isReady)
+  const progressRef = useRef(0)
 
   useEffect(() => {
-    animatedProgressRef.current = animatedProgress
-  }, [animatedProgress])
+    servicesRef.current = services
+  }, [services])
 
   useEffect(() => {
-    if (typeof window === "undefined") return
+    readyRef.current = isReady || hasError
+  }, [isReady, hasError])
 
-    if (bootScreenExitTimeoutRef.current !== null) {
-      window.clearTimeout(bootScreenExitTimeoutRef.current)
-      bootScreenExitTimeoutRef.current = null
-    }
-
-    if (isReady) {
-      bootScreenExitTimeoutRef.current = window.setTimeout(() => {
-        setShowBootScreen(false)
-        bootScreenExitTimeoutRef.current = null
-      }, 460)
-      return
-    }
-
-    return () => {
-      if (bootScreenExitTimeoutRef.current !== null) {
-        window.clearTimeout(bootScreenExitTimeoutRef.current)
-        bootScreenExitTimeoutRef.current = null
-      }
-    }
+  // Fecha a tela depois que o ponteiro chega ao fim.
+  useEffect(() => {
+    if (!isReady) return
+    const timeout = window.setTimeout(() => setShowBootScreen(false), 650)
+    return () => window.clearTimeout(timeout)
   }, [isReady])
 
+  // Loop único de animação: o ponteiro persegue o alvo com amortecimento, sem reiniciar a cada etapa.
   useEffect(() => {
-    if (typeof window === "undefined") return
+    if (!showBootScreen) return
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    let frame = 0
+    let last = performance.now()
 
-    if (animationFrameRef.current !== null) {
-      window.cancelAnimationFrame(animationFrameRef.current)
-      animationFrameRef.current = null
-    }
-
-    const initialProgress = animatedProgressRef.current
-    const progressDelta = targetProgress - initialProgress
-
-    if (Math.abs(progressDelta) < 0.001) {
-      animatedProgressRef.current = targetProgress
-      return
-    }
-
-    const finishWeight = Math.min(1, Math.max(0, (Math.max(initialProgress, targetProgress) - 0.72) / 0.28))
-    const duration = Math.max(480, Math.min(2200, 560 + Math.abs(progressDelta) * 2600 + finishWeight * 520))
-    const startTime = window.performance.now()
-
-    const tick = (currentTime: number) => {
-      const elapsed = currentTime - startTime
-      const normalizedTime = Math.min(elapsed / duration, 1)
-      const smoothTime = normalizedTime * normalizedTime * (3 - 2 * normalizedTime)
-      const endEaseTime = 1 - Math.pow(1 - normalizedTime, 4)
-      const easedTime = smoothTime * (1 - finishWeight) + endEaseTime * finishWeight
-      const nextProgress = initialProgress + progressDelta * easedTime
-
-      animatedProgressRef.current = nextProgress
-      setAnimatedProgress(nextProgress)
-
-      if (normalizedTime < 1) {
-        animationFrameRef.current = window.requestAnimationFrame(tick)
-      } else {
-        animationFrameRef.current = null
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000)
+      last = now
+      const target = computeTarget(servicesRef.current, activeSinceRef.current, now, readyRef.current)
+      const current = progressRef.current
+      const next = reduceMotion ? target : current + (target - current) * (1 - Math.exp(-dt / 0.22))
+      progressRef.current = Math.abs(target - next) < 0.0005 ? target : next
+      setProgress(progressRef.current)
+      if (!reduceMotion) {
+        // Vibração leve de motor em marcha lenta (some quando chega a 100%).
+        const amplitude = progressRef.current >= 0.999 ? 0 : 0.6
+        setJitter(Math.sin(now / 37) * amplitude * 0.6 + Math.sin(now / 91) * amplitude * 0.4)
       }
+      frame = window.requestAnimationFrame(tick)
     }
 
-    animationFrameRef.current = window.requestAnimationFrame(tick)
-
-    return () => {
-      if (animationFrameRef.current !== null) {
-        window.cancelAnimationFrame(animationFrameRef.current)
-        animationFrameRef.current = null
-      }
-    }
-  }, [targetProgress])
+    frame = window.requestAnimationFrame(tick)
+    return () => window.cancelAnimationFrame(frame)
+  }, [showBootScreen])
 
   useEffect(() => {
     if (isReady || startedRef.current) return
     startedRef.current = true
-
     let cancelled = false
 
     const run = async () => {
-      const nextServices = INITIAL_SERVICES.map((service) => ({ ...service }))
-      const endpoints = [
-        "/api/health/supabase",
-        "/api/health/drive",
-        "/api/health/backup",
-        "/api/health/dashboard-data",
-      ]
+      const next = cloneServices()
 
-      for (const [index, endpoint] of endpoints.entries()) {
-        nextServices[index] = {
-          ...nextServices[index],
-          ok: null,
-          message: nextServices[index].loadingMessage,
-        }
-
-        if (!cancelled) {
-          setServices(nextServices.map((service) => ({ ...service })))
-        }
+      for (let index = 0; index < next.length; index += 1) {
+        next[index] = { ...next[index], status: "loading", message: next[index].loadingMessage }
+        activeSinceRef.current = performance.now()
+        if (!cancelled) setServices(next.map((service) => ({ ...service })))
 
         try {
-          const response = await fetch(endpoint, { cache: "no-store" })
+          const response = await fetch(next[index].endpoint, { cache: "no-store" })
           const payload = await response.json().catch(() => ({}))
-
-          nextServices[index] = {
-            ...nextServices[index],
-            ok: response.ok && payload?.ok !== false,
-            message:
-              response.ok && payload?.ok !== false
-                ? nextServices[index].successMessage
-                : payload?.hint || payload?.error || nextServices[index].errorFallbackMessage,
+          const ok = response.ok && payload?.ok !== false
+          next[index] = {
+            ...next[index],
+            status: ok ? "ok" : "error",
+            message: ok ? next[index].successMessage : payload?.hint || payload?.error || next[index].errorFallbackMessage,
           }
         } catch (err) {
-          nextServices[index] = {
-            ...nextServices[index],
-            ok: false,
-            message: err instanceof Error ? err.message : nextServices[index].errorFallbackMessage,
+          next[index] = {
+            ...next[index],
+            status: "error",
+            message: err instanceof Error ? err.message : next[index].errorFallbackMessage,
           }
         }
 
-        if (!cancelled) {
-          setServices(nextServices.map((service) => ({ ...service })))
-        }
-
-        await new Promise((resolve) => setTimeout(resolve, 250))
         if (cancelled) {
           startedRef.current = false
           return
         }
+        setServices(next.map((service) => ({ ...service })))
+        // Pequena pausa para o ponteiro alcançar o fim do trecho antes da próxima etapa.
+        await new Promise((resolve) => setTimeout(resolve, 220))
       }
 
-      const hasAnyError = nextServices.some((service) => service.ok === false)
-
-      if (cancelled) return
-
-      setServices(nextServices)
-      setHasError(hasAnyError)
-
-      if (hasAnyError) {
-        if (process.env.NODE_ENV === "production") {
-          await new Promise((resolve) => setTimeout(resolve, 760))
-          if (cancelled) {
-            startedRef.current = false
-            return
-          }
-          writeBootCompletionFlag()
-          setHasCompletedBoot(true)
-        }
-
-        startedRef.current = false
-        return
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, 320))
       if (cancelled) {
         startedRef.current = false
         return
       }
 
+      const hasAnyError = next.some((service) => service.status === "error")
+      setHasError(hasAnyError)
+
+      if (hasAnyError && process.env.NODE_ENV !== "production") {
+        // Em desenvolvimento a tela fica parada mostrando o aviso; em produção segue para o painel.
+        startedRef.current = false
+        return
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, hasAnyError ? 900 : 450))
+      if (cancelled) {
+        startedRef.current = false
+        return
+      }
       writeBootCompletionFlag()
       setHasCompletedBoot(true)
       startedRef.current = false
     }
 
     void run()
-
     return () => {
       cancelled = true
       startedRef.current = false
@@ -798,7 +644,7 @@ export function DashboardEntryGate({ children }: DashboardEntryGateProps) {
       <div
         className={cn(
           "transition-[opacity,transform,filter] duration-700 ease-out will-change-transform",
-          isReady ? "opacity-100 translate-y-0 scale-100 blur-0" : "pointer-events-none opacity-0 translate-y-3 scale-[0.985] blur-[2px]"
+          isReady ? "translate-y-0 scale-100 opacity-100 blur-0" : "pointer-events-none translate-y-3 scale-[0.985] opacity-0 blur-[2px]",
         )}
       >
         {children}
@@ -808,13 +654,14 @@ export function DashboardEntryGate({ children }: DashboardEntryGateProps) {
         <div
           className={cn(
             "fixed inset-0 z-50 transition-all duration-500 ease-out",
-            isReady ? "translate-y-2 opacity-0 pointer-events-none" : "translate-y-0 opacity-100"
+            isReady ? "pointer-events-none scale-[1.02] opacity-0" : "scale-100 opacity-100",
           )}
         >
           <DashboardBootScreen
             services={services}
-            progress={animatedProgress}
-            isComplete={!hasError && services.every((service) => service.ok === true)}
+            progress={progress}
+            jitter={jitter}
+            isComplete={!hasError && services.every((service) => service.status === "ok")}
             hasError={hasError}
             onContinue={() => {
               writeBootCompletionFlag()
@@ -823,11 +670,11 @@ export function DashboardEntryGate({ children }: DashboardEntryGateProps) {
             onRetry={() => {
               startedRef.current = false
               setHasError(false)
-              setServices(INITIAL_SERVICES)
-              animatedProgressRef.current = 0
-              setAnimatedProgress(0)
+              setServices(cloneServices())
+              progressRef.current = 0
+              setProgress(0)
               setShowBootScreen(true)
-              setRetryToken((currentValue) => currentValue + 1)
+              setRetryToken((value) => value + 1)
             }}
           />
         </div>

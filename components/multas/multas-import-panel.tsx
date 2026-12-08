@@ -1,13 +1,14 @@
 "use client"
 
-import { useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts"
 import {
   AlertTriangle,
+  BarChart3,
   CalendarClock,
   CarFront,
+  ChevronDown,
   CircleDollarSign,
-  Download,
   FileSpreadsheet,
   FileText,
   Gauge,
@@ -29,9 +30,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { MultaFormDialog } from "@/components/multas/multa-form-dialog"
 import { MultasImportTable, formatMultaCurrency, formatMultaDate, type MultaRowActions } from "@/components/multas/multas-import-table"
-import { downloadMultasWorkbook } from "@/lib/multas-import-export"
 import {
-  MULTA_FONTE_LABELS,
   MULTA_FONTES_PDF,
   MULTA_FONTES_SUPORTADAS,
   MULTA_GRAVIDADE_IMPORT_COLORS,
@@ -64,8 +63,9 @@ const PERIOD_LABELS: Record<PeriodPreset, string> = {
   personalizado: "Personalizado",
 }
 
-const CARD_CLASS = "overflow-hidden border-[#d8dfd1] shadow-sm"
-const CARD_HEADER_CLASS = "border-b border-[#e2eadc] bg-[linear-gradient(180deg,#fbfcfa_0%,#f4f7f1_100%)] pb-4"
+const CARD_CLASS = "gap-0 overflow-hidden border-[#d8dfd1] py-0 shadow-sm"
+const CARD_HEADER_CLASS = "gap-0.5 border-b border-[#e2eadc] bg-[linear-gradient(180deg,#fbfcfa_0%,#f4f7f1_100%)] px-4 py-3 [.border-b]:pb-3"
+const GRAFICOS_STORAGE_KEY = "multas-graficos-recolhidos"
 const SECTION_LABEL_CLASS = "text-[0.72rem] font-semibold uppercase tracking-[0.12em] text-slate-500"
 
 const FONTE_DESCRIPTIONS: Record<MultaFonte, string> = {
@@ -165,65 +165,96 @@ type KpiCardProps = {
 function KpiCard({ icon: Icon, label, value, caption, accent }: KpiCardProps) {
   return (
     <Card className={`${CARD_CLASS} bg-white`}>
-      <CardContent className="flex items-start gap-3 p-4">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl" style={{ backgroundColor: `${accent}1a`, color: accent }}>
-          <Icon className="h-5 w-5" />
+      <CardContent className="flex items-center gap-3 px-3 py-3">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg" style={{ backgroundColor: `${accent}1a`, color: accent }}>
+          <Icon className="h-[18px] w-[18px]" />
         </div>
         <div className="min-w-0">
-          <p className={SECTION_LABEL_CLASS}>{label}</p>
-          <p className="mt-1 truncate text-2xl font-black tracking-tight text-slate-900">{value}</p>
-          <p className="mt-0.5 text-xs text-slate-500">{caption}</p>
+          <p className="truncate text-[0.68rem] font-semibold uppercase tracking-[0.1em] text-slate-500">{label}</p>
+          <p className="truncate text-xl font-black leading-tight tracking-tight text-slate-900">{value}</p>
+          <p className="truncate text-[11px] text-slate-500" title={caption}>
+            {caption}
+          </p>
         </div>
       </CardContent>
     </Card>
   )
 }
 
-function RankingCard({
-  title,
-  description,
-  items,
-  color,
-  valueMode = "count",
-}: {
-  title: string
+type RankingItem = { label: string; count: number; value: number }
+
+type RankingTab = {
+  id: string
+  label: string
   description: string
-  items: Array<{ label: string; count: number; value: number }>
+  items: RankingItem[]
   color: string
   valueMode?: "count" | "value"
-}) {
+}
+
+function RankingList({ items, color, valueMode = "count" }: Pick<RankingTab, "items" | "color" | "valueMode">) {
   const max = Math.max(1, ...items.map((item) => (valueMode === "count" ? item.count : item.value)))
+
+  if (items.length === 0) return <p className="py-6 text-center text-sm text-slate-400">Sem dados no período.</p>
+
+  return (
+    <div className="grid gap-x-8 gap-y-2.5 md:grid-cols-2">
+      {items.map((item, index) => {
+        const metric = valueMode === "count" ? item.count : item.value
+        return (
+          <div key={item.label} className="space-y-1">
+            <div className="flex items-center justify-between gap-3 text-[13px]">
+              <span className="flex min-w-0 items-center gap-2 text-slate-700" title={item.label}>
+                <span className="w-4 shrink-0 text-right text-[11px] font-semibold text-slate-400">{index + 1}</span>
+                <span className="truncate">{item.label}</span>
+              </span>
+              <span className="shrink-0 font-semibold text-slate-900">
+                {valueMode === "count" ? `${item.count}` : formatMultaCurrency(item.value)}
+                <span className="ml-1 text-[11px] font-normal text-slate-400">
+                  {valueMode === "count" ? formatMultaCurrency(item.value) : `${item.count} multa(s)`}
+                </span>
+              </span>
+            </div>
+            <div className="ml-6 h-1.5 overflow-hidden rounded-full bg-slate-100">
+              <div className="h-full rounded-full" style={{ width: `${(metric / max) * 100}%`, backgroundColor: color }} />
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Rankings do período num único card com abas, para não ocupar várias linhas de cards. */
+function RankingsCard({ tabs }: { tabs: RankingTab[] }) {
+  const [activeId, setActiveId] = useState(tabs[0]?.id)
+  const active = tabs.find((tab) => tab.id === activeId) ?? tabs[0]
 
   return (
     <Card className={CARD_CLASS}>
       <CardHeader className={CARD_HEADER_CLASS}>
-        <CardTitle className="text-base text-slate-900">{title}</CardTitle>
-        <p className="text-xs text-slate-500">{description}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <CardTitle className="text-sm text-slate-900">Rankings do período</CardTitle>
+            <p className="text-[11px] text-slate-500">{active?.description}</p>
+          </div>
+          <div className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
+            {tabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveId(tab.id)}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  tab.id === active?.id ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </CardHeader>
-      <CardContent className="space-y-3 p-4">
-        {items.length === 0 ? <p className="py-6 text-center text-sm text-slate-400">Sem dados no período.</p> : null}
-        {items.map((item) => {
-          const metric = valueMode === "count" ? item.count : item.value
-          return (
-            <div key={item.label} className="space-y-1">
-              <div className="flex items-center justify-between gap-3 text-sm">
-                <span className="truncate text-slate-700" title={item.label}>
-                  {item.label}
-                </span>
-                <span className="shrink-0 font-semibold text-slate-900">
-                  {valueMode === "count" ? `${item.count}` : formatMultaCurrency(item.value)}
-                  <span className="ml-1 text-xs font-normal text-slate-400">
-                    {valueMode === "count" ? formatMultaCurrency(item.value) : `${item.count} multa(s)`}
-                  </span>
-                </span>
-              </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
-                <div className="h-full rounded-full" style={{ width: `${(metric / max) * 100}%`, backgroundColor: color }} />
-              </div>
-            </div>
-          )
-        })}
-      </CardContent>
+      <CardContent className="p-4">{active ? <RankingList items={active.items} color={active.color} valueMode={active.valueMode} /> : null}</CardContent>
     </Card>
   )
 }
@@ -236,7 +267,6 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
   const [customEnd, setCustomEnd] = useState("")
   const [tratativaFilter, setTratativaFilter] = useState<"todas" | MultaTratativa>("todas")
   const [isImporting, setIsImporting] = useState(false)
-  const [isExporting, setIsExporting] = useState(false)
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<MultaImportada | null>(null)
   const [localPrompt, setLocalPrompt] = useState<{ id: string; placa: string; ait: string } | null>(null)
@@ -244,6 +274,18 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
   const [savingLocal, setSavingLocal] = useState(false)
   const [pdfResultados, setPdfResultados] = useState<NotificacaoImportResultado[] | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const [graficosRecolhidos, setGraficosRecolhidos] = useState(false)
+
+  useEffect(() => {
+    setGraficosRecolhidos(window.localStorage.getItem(GRAFICOS_STORAGE_KEY) === "1")
+  }, [])
+
+  const toggleGraficos = () => {
+    setGraficosRecolhidos((current) => {
+      window.localStorage.setItem(GRAFICOS_STORAGE_KEY, current ? "0" : "1")
+      return !current
+    })
+  }
 
   const batch = store?.batches[fonte] ?? null
   const allRecords = useMemo(() => getMultasDaFonte(store, fonte), [fonte, store])
@@ -620,22 +662,6 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
     }
   }
 
-  async function handleExport() {
-    setIsExporting(true)
-    try {
-      const records = tratativaFilter === "todas" ? periodRecords : periodRecords.filter((record) => record.tratativa === tratativaFilter)
-      await downloadMultasWorkbook({
-        title: `Multas · ${MULTA_FONTE_LABELS[fonte]}`,
-        periodLabel: `Período: ${periodLabel}${tratativaFilter !== "todas" ? ` · ${MULTA_TRATATIVA_LABELS[tratativaFilter]}` : ""}`,
-        records,
-      })
-    } catch (err) {
-      toast({ title: "Falha ao exportar", description: err instanceof Error ? err.message : "Erro desconhecido", variant: "destructive" })
-    } finally {
-      setIsExporting(false)
-    }
-  }
-
   const importButton = !canManage ? null : isPdfFonte ? (
     <>
       <input
@@ -708,19 +734,20 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
 
   const tratadas = stats.byTratativa.get("tratada")?.count ?? 0
   const visibleTratativas = MULTA_TRATATIVA_ORDER.filter((tratativa) => tratativa !== "sem_classificacao" || stats.byTratativa.has(tratativa))
+  const percentualTratadas = stats.total > 0 ? Math.round((tratadas / stats.total) * 100) : 0
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <Card className={CARD_CLASS}>
-        <CardContent className="space-y-4 p-5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#eef6ea] text-[#4f8f57]">
-                <CarFront className="h-5 w-5" />
+        <CardContent className="space-y-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#eef6ea] text-[#4f8f57]">
+                {isPdfFonte ? <FileText className="h-5 w-5" /> : <CarFront className="h-5 w-5" />}
               </div>
-              <div>
-                <h3 className="text-lg font-semibold text-slate-900">{FONTE_DESCRIPTIONS[fonte]}</h3>
-                <p className="text-xs text-slate-500">
+              <div className="min-w-0">
+                <h3 className="text-base font-semibold text-slate-900">{FONTE_DESCRIPTIONS[fonte]}</h3>
+                <p className="truncate text-xs text-slate-500">
                   {isPdfFonte ? (
                     <>
                       {detranInfo.count} multa(s) importada(s) do DETRAN
@@ -747,19 +774,15 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" variant="outline" className="gap-2 bg-white" disabled={isExporting || periodRecords.length === 0} onClick={handleExport}>
-                {isExporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-                Exportar Excel
-              </Button>
               {importButton}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-end gap-3 rounded-xl border border-[#e2eadc] bg-[#f8fbf6] p-3">
-            <div className="space-y-1">
-              <Label className="text-xs text-slate-500">Período (data da infração)</Label>
+          <div className="flex flex-wrap items-end gap-2 rounded-xl border border-[#e2eadc] bg-[#f8fbf6] px-3 py-2">
+            <div className="space-y-0.5">
+              <Label className="text-[11px] text-slate-500">Período (data da infração)</Label>
               <Select value={periodPreset} onValueChange={(value) => setPeriodPreset(value as PeriodPreset)}>
-                <SelectTrigger className="w-[200px] bg-white">
+                <SelectTrigger className="h-8 w-[180px] bg-white text-sm">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -771,14 +794,14 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-1">
-              <Label htmlFor="multas-de" className="text-xs text-slate-500">
+            <div className="space-y-0.5">
+              <Label htmlFor="multas-de" className="text-[11px] text-slate-500">
                 De
               </Label>
               <Input
                 id="multas-de"
                 type="date"
-                className="w-[160px] bg-white"
+                className="h-8 w-[145px] bg-white text-sm"
                 value={periodPreset === "personalizado" ? customStart : periodRange ? toInputDate(periodRange.start) : ""}
                 onChange={(event) => {
                   setPeriodPreset("personalizado")
@@ -787,14 +810,14 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
                 }}
               />
             </div>
-            <div className="space-y-1">
-              <Label htmlFor="multas-ate" className="text-xs text-slate-500">
+            <div className="space-y-0.5">
+              <Label htmlFor="multas-ate" className="text-[11px] text-slate-500">
                 Até
               </Label>
               <Input
                 id="multas-ate"
                 type="date"
-                className="w-[160px] bg-white"
+                className="h-8 w-[145px] bg-white text-sm"
                 value={periodPreset === "personalizado" ? customEnd : periodRange ? toInputDate(periodRange.end) : ""}
                 onChange={(event) => {
                   setPeriodPreset("personalizado")
@@ -803,8 +826,8 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
                 }}
               />
             </div>
-            <div className="ml-auto text-right">
-              <p className={SECTION_LABEL_CLASS}>Recorte aplicado</p>
+            <div className="ml-auto pb-1 text-right">
+              <p className="text-[0.65rem] font-semibold uppercase tracking-[0.12em] text-slate-500">Recorte aplicado</p>
               <p className="text-sm font-semibold text-slate-800">{periodLabel}</p>
             </div>
           </div>
@@ -823,7 +846,7 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <KpiCard
           icon={ShieldAlert}
           label="Total de multas"
@@ -862,22 +885,19 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
       </div>
 
       <Card className={CARD_CLASS}>
-        <CardHeader className={CARD_HEADER_CLASS}>
-          <div className="flex flex-wrap items-end justify-between gap-3">
+        <CardContent className="space-y-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className={SECTION_LABEL_CLASS}>Status da tratativa</p>
-              <CardTitle className="mt-1 text-lg text-slate-900">Andamento das multas</CardTitle>
+              <p className={SECTION_LABEL_CLASS}>Andamento das multas</p>
+              <p className="text-xs text-slate-400">Clique em um status para filtrar a lista abaixo.</p>
             </div>
-            <div className="text-right">
-              <p className="text-3xl font-black tracking-tight text-[#2f6b2a]">
-                {stats.total > 0 ? `${Math.round((tratadas / stats.total) * 100)}%` : "0%"}
-              </p>
-              <p className="text-xs text-slate-500">das multas do período já tratadas</p>
+            <div className="flex items-baseline gap-2">
+              <span className="text-2xl font-black tracking-tight text-[#2f6b2a]">{percentualTratadas}%</span>
+              <span className="text-xs text-slate-500">já tratadas</span>
             </div>
           </div>
-        </CardHeader>
-        <CardContent className="space-y-4 p-5">
-          <div className="flex h-3 overflow-hidden rounded-full bg-slate-100">
+
+          <div className="flex h-2.5 overflow-hidden rounded-full bg-slate-100">
             {visibleTratativas.map((tratativa) => {
               const count = stats.byTratativa.get(tratativa)?.count ?? 0
               if (count === 0) return null
@@ -891,7 +911,7 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
             })}
           </div>
 
-          <div className={`grid gap-3 ${visibleTratativas.length > 3 ? "md:grid-cols-4" : "md:grid-cols-3"}`}>
+          <div className={`grid gap-2 ${visibleTratativas.length > 3 ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"}`}>
             {visibleTratativas.map((tratativa) => {
               const colors = MULTA_TRATATIVA_COLORS[tratativa]
               const entry = stats.byTratativa.get(tratativa) ?? { count: 0, value: 0 }
@@ -901,156 +921,168 @@ export function MultasImportPanel({ fonte, canManage }: { fonte: MultaFonte; can
                   key={tratativa}
                   type="button"
                   onClick={() => setTratativaFilter(isActive ? "todas" : tratativa)}
-                  className="rounded-2xl border p-4 text-left transition-all hover:shadow-md"
+                  title={MULTA_TRATATIVA_DESCRIPTIONS[tratativa]}
+                  className="flex items-center gap-3 rounded-xl border px-3 py-2 text-left transition-all hover:shadow-sm"
                   style={{
                     backgroundColor: colors.soft,
                     borderColor: isActive ? colors.solid : colors.border,
                     boxShadow: isActive ? `0 0 0 2px ${colors.solid}40` : undefined,
                   }}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 text-sm font-semibold" style={{ color: colors.text }}>
-                      <span className="h-3 w-3 rounded-full" style={{ backgroundColor: colors.solid }} />
-                      {MULTA_TRATATIVA_LABELS[tratativa]}
-                    </span>
-                    <span className="text-xs font-medium" style={{ color: colors.text }}>
-                      {stats.total > 0 ? `${((entry.count / stats.total) * 100).toFixed(0)}%` : "0%"}
-                    </span>
-                  </div>
-                  <p className="mt-3 text-4xl font-black tracking-tight" style={{ color: colors.text }}>
+                  <span className="text-2xl font-black tracking-tight" style={{ color: colors.text }}>
                     {entry.count}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-600">
-                    {MULTA_TRATATIVA_DESCRIPTIONS[tratativa]} · {formatMultaCurrency(entry.value)}
-                  </p>
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5 text-sm font-semibold" style={{ color: colors.text }}>
+                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: colors.solid }} />
+                      <span className="truncate">{MULTA_TRATATIVA_LABELS[tratativa]}</span>
+                    </span>
+                    <span className="block truncate text-[11px] text-slate-600">
+                      {stats.total > 0 ? `${((entry.count / stats.total) * 100).toFixed(0)}%` : "0%"} · {formatMultaCurrency(entry.value)}
+                    </span>
+                  </span>
                 </button>
               )
             })}
           </div>
-          <p className="text-xs text-slate-400">Clique em um status para filtrar a lista de multas abaixo.</p>
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 xl:grid-cols-12">
-        <Card className={`${CARD_CLASS} xl:col-span-8`}>
-          <CardHeader className={CARD_HEADER_CLASS}>
-            <CardTitle className="text-base text-slate-900">Evolução mensal</CardTitle>
-            <p className="text-xs text-slate-500">Quantidade de multas por mês da infração e status da tratativa</p>
-          </CardHeader>
-          <CardContent className="p-4">
-            {monthlySeries.length === 0 ? (
-              <p className="py-16 text-center text-sm text-slate-400">Sem dados no período.</p>
-            ) : (
-              <ChartContainer className="h-[260px] w-full" config={monthlyChartConfig}>
-                <BarChart data={monthlySeries} margin={{ left: -16, right: 8, top: 12, bottom: 0 }}>
-                  <CartesianGrid vertical={false} strokeDasharray="3 3" />
-                  <XAxis dataKey="month" tickLine={false} axisLine={false} tickMargin={8} />
-                  <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={40} />
-                  <ChartTooltip content={<ChartTooltipContent />} />
-                  <ChartLegend content={<ChartLegendContent payload={undefined} />} />
-                  {visibleTratativas.map((tratativa, index) => (
-                    <Bar
-                      key={tratativa}
-                      dataKey={tratativa}
-                      stackId="tratativa"
-                      fill={`var(--color-${tratativa})`}
-                      radius={index === visibleTratativas.length - 1 ? [6, 6, 0, 0] : [0, 0, 0, 0]}
-                    />
-                  ))}
-                </BarChart>
-              </ChartContainer>
-            )}
-          </CardContent>
-        </Card>
+      <div className="flex items-center gap-3">
+        <div className="h-px flex-1 bg-slate-200" />
+        <button
+          type="button"
+          onClick={toggleGraficos}
+          className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-600 shadow-sm transition-colors hover:bg-slate-50"
+        >
+          <BarChart3 className="h-3.5 w-3.5" />
+          {graficosRecolhidos ? "Mostrar gráficos e rankings" : "Recolher gráficos e rankings"}
+          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${graficosRecolhidos ? "" : "rotate-180"}`} />
+        </button>
+        <div className="h-px flex-1 bg-slate-200" />
+      </div>
 
-        <Card className={`${CARD_CLASS} xl:col-span-4`}>
-          <CardHeader className={CARD_HEADER_CLASS}>
-            <CardTitle className="text-base text-slate-900">Gravidade</CardTitle>
-            <p className="text-xs text-slate-500">Distribuição das infrações do período</p>
-          </CardHeader>
-          <CardContent className="space-y-4 p-5">
-            {MULTA_GRAVIDADE_IMPORT_ORDER.map((gravidade) => {
-              const count = stats.byGravidade.get(gravidade) ?? 0
-              const percentage = stats.total > 0 ? (count / stats.total) * 100 : 0
-              return (
-                <div key={gravidade} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="inline-flex items-center gap-2 text-slate-700">
-                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: MULTA_GRAVIDADE_IMPORT_COLORS[gravidade] }} />
-                      {MULTA_GRAVIDADE_IMPORT_LABELS[gravidade]}
-                    </span>
-                    <span className="font-semibold text-slate-900">
-                      {count} <span className="text-xs font-normal text-slate-400">({percentage.toFixed(0)}%)</span>
-                    </span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                    <div className="h-full rounded-full" style={{ width: `${percentage}%`, backgroundColor: MULTA_GRAVIDADE_IMPORT_COLORS[gravidade] }} />
-                  </div>
+      {graficosRecolhidos ? null : (
+        <>
+          <div className="grid gap-3 lg:grid-cols-2 xl:grid-cols-12">
+            <Card className={`${CARD_CLASS} lg:col-span-2 xl:col-span-6`}>
+              <CardHeader className={CARD_HEADER_CLASS}>
+                <CardTitle className="text-sm text-slate-900">Evolução mensal</CardTitle>
+                <p className="text-[11px] text-slate-500">Multas por mês da infração e status da tratativa</p>
+              </CardHeader>
+              <CardContent className="px-3 pb-2 pt-3">
+                {monthlySeries.length === 0 ? (
+                  <p className="py-12 text-center text-sm text-slate-400">Sem dados no período.</p>
+                ) : (
+                  <ChartContainer className="h-[190px] w-full" config={monthlyChartConfig}>
+                    <BarChart data={monthlySeries} margin={{ left: -20, right: 4, top: 4, bottom: 0 }}>
+                      <CartesianGrid vertical={false} strokeDasharray="3 3" />
+                      <XAxis dataKey="month" tickLine={false} axisLine={false} tickMargin={6} fontSize={11} />
+                      <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={36} fontSize={11} />
+                      <ChartTooltip content={<ChartTooltipContent />} />
+                      <ChartLegend content={<ChartLegendContent payload={undefined} />} />
+                      {visibleTratativas.map((tratativa, index) => (
+                        <Bar
+                          key={tratativa}
+                          dataKey={tratativa}
+                          stackId="tratativa"
+                          fill={`var(--color-${tratativa})`}
+                          maxBarSize={36}
+                          radius={index === visibleTratativas.length - 1 ? [4, 4, 0, 0] : [0, 0, 0, 0]}
+                        />
+                      ))}
+                    </BarChart>
+                  </ChartContainer>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card className={`${CARD_CLASS} xl:col-span-3`}>
+              <CardHeader className={CARD_HEADER_CLASS}>
+                <CardTitle className="text-sm text-slate-900">Gravidade</CardTitle>
+                <p className="text-[11px] text-slate-500">Distribuição das infrações do período</p>
+              </CardHeader>
+              <CardContent className="space-y-3 p-4">
+                {MULTA_GRAVIDADE_IMPORT_ORDER.map((gravidade) => {
+                  const count = stats.byGravidade.get(gravidade) ?? 0
+                  const percentage = stats.total > 0 ? (count / stats.total) * 100 : 0
+                  return (
+                    <div key={gravidade} className="space-y-1">
+                      <div className="flex items-center justify-between text-[13px]">
+                        <span className="inline-flex items-center gap-2 text-slate-700">
+                          <span className="h-2 w-2 rounded-full" style={{ backgroundColor: MULTA_GRAVIDADE_IMPORT_COLORS[gravidade] }} />
+                          {MULTA_GRAVIDADE_IMPORT_LABELS[gravidade]}
+                        </span>
+                        <span className="font-semibold text-slate-900">
+                          {count} <span className="text-[11px] font-normal text-slate-400">({percentage.toFixed(0)}%)</span>
+                        </span>
+                      </div>
+                      <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
+                        <div className="h-full rounded-full" style={{ width: `${percentage}%`, backgroundColor: MULTA_GRAVIDADE_IMPORT_COLORS[gravidade] }} />
+                      </div>
+                    </div>
+                  )
+                })}
+              </CardContent>
+            </Card>
+
+            <Card className={`${CARD_CLASS} xl:col-span-3`}>
+              <CardHeader className={CARD_HEADER_CLASS}>
+                <div className="flex items-center gap-1.5">
+                  <CalendarClock className="h-4 w-4 text-[#d97706]" />
+                  <CardTitle className="text-sm text-slate-900">Prazos de indicação</CardTitle>
                 </div>
-              )
-            })}
-          </CardContent>
-        </Card>
-      </div>
+                <p className="text-[11px] text-slate-500">
+                  {deadlines.pendingTotal} pendente(s) · {deadlines.expired} com prazo expirado
+                </p>
+              </CardHeader>
+              <CardContent className="max-h-[230px] space-y-1.5 overflow-y-auto p-3">
+                {deadlines.upcoming.length === 0 ? <p className="py-6 text-center text-sm text-slate-400">Nenhum prazo de envio em aberto.</p> : null}
+                {deadlines.upcoming.map(({ record, days }) => {
+                  const urgent = days <= 7
+                  return (
+                    <div key={record.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5">
+                      <div className="min-w-0">
+                        <p className="truncate text-[13px] font-semibold text-slate-800">
+                          {record.placa} · <span className="font-normal">{record.condutor || "Sem condutor"}</span>
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Limite {formatMultaDate(record.dataLimiteEnvio)}
+                          {record.ait ? ` · AIT ${record.ait}` : ""}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          urgent ? "bg-rose-100 text-rose-700" : "bg-amber-50 text-amber-700"
+                        }`}
+                      >
+                        {days === 0 ? "Hoje" : `${days} dia(s)`}
+                      </span>
+                    </div>
+                  )
+                })}
+              </CardContent>
+            </Card>
+          </div>
 
-      <div className="grid gap-4 xl:grid-cols-3">
-        <Card className={CARD_CLASS}>
-          <CardHeader className={CARD_HEADER_CLASS}>
-            <div className="flex items-center gap-2">
-              <CalendarClock className="h-4 w-4 text-[#d97706]" />
-              <CardTitle className="text-base text-slate-900">Prazos de indicação</CardTitle>
-            </div>
-            <p className="text-xs text-slate-500">
-              {deadlines.pendingTotal} pendente(s) de indicação · {deadlines.expired} com prazo expirado
-            </p>
-          </CardHeader>
-          <CardContent className="space-y-2 p-4">
-            {deadlines.upcoming.length === 0 ? (
-              <p className="py-6 text-center text-sm text-slate-400">Nenhum prazo de envio em aberto.</p>
-            ) : null}
-            {deadlines.upcoming.slice(0, 6).map(({ record, days }) => {
-              const urgent = days <= 7
-              return (
-                <div key={record.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-slate-800">
-                      {record.placa} · <span className="font-normal">{record.condutor || "Sem condutor"}</span>
-                    </p>
-                    <p className="text-xs text-slate-500">Limite {formatMultaDate(record.dataLimiteEnvio)}</p>
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                      urgent ? "bg-rose-100 text-rose-700" : "bg-amber-50 text-amber-700"
-                    }`}
-                  >
-                    {days === 0 ? "Hoje" : `${days} dia(s)`}
-                  </span>
-                </div>
-              )
-            })}
-          </CardContent>
-        </Card>
-
-        <RankingCard
-          title="Situação do processo"
-          description={SITUACAO_DESCRIPTIONS[fonte]}
-          items={situacoes}
-          color="#5b8fd0"
-        />
-        <RankingCard title="Principais infrações" description="Infrações mais recorrentes no período" items={topInfracoes} color="#d0463b" />
-      </div>
-
-      <div className="grid gap-4 xl:grid-cols-3">
-        <RankingCard title="Condutores" description="Condutores com mais multas no período" items={topCondutores} color="#e07b39" />
-        <RankingCard
-          title="Centros de custo"
-          description="Valor faturado por centro de custo"
-          items={topCentros}
-          color="#4f8f57"
-          valueMode="value"
-        />
-        <RankingCard title="Veículos" description="Placas com mais multas no período" items={topPlacas} color="#3b7dd8" />
-      </div>
+          <RankingsCard
+            tabs={[
+              { id: "infracoes", label: "Infrações", description: "Infrações mais recorrentes no período", items: topInfracoes, color: "#d0463b" },
+              { id: "condutores", label: "Condutores", description: "Condutores com mais multas no período", items: topCondutores, color: "#e07b39" },
+              { id: "veiculos", label: "Veículos", description: "Placas com mais multas no período", items: topPlacas, color: "#3b7dd8" },
+              {
+                id: "centros",
+                label: "Centros de custo",
+                description: "Valor faturado por centro de custo",
+                items: topCentros,
+                color: "#4f8f57",
+                valueMode: "value",
+              },
+              { id: "situacao", label: "Situação", description: SITUACAO_DESCRIPTIONS[fonte], items: situacoes, color: "#5b8fd0" },
+            ]}
+          />
+        </>
+      )}
 
       <MultasImportTable
         records={periodRecords}

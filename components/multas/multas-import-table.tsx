@@ -160,8 +160,8 @@ export function MultasImportTable({ records, tratativaFilter, onTratativaFilterC
   const visibleTratativas = MULTA_TRATATIVA_ORDER.filter((tratativa) => tratativa !== "sem_classificacao" || tratativaCounts.has(tratativa))
 
   return (
-    <Card className="overflow-hidden border-[#d8dfd1] shadow-sm">
-      <CardHeader className="space-y-4 border-b border-[#e2eadc] bg-[linear-gradient(180deg,#fbfcfa_0%,#f4f7f1_100%)] pb-4">
+    <Card className="gap-0 overflow-hidden border-[#d8dfd1] py-0 shadow-sm">
+      <CardHeader className="space-y-3 border-b border-[#e2eadc] bg-[linear-gradient(180deg,#fbfcfa_0%,#f4f7f1_100%)] px-4 py-3 [.border-b]:pb-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <CardTitle className="text-lg text-slate-900">Multas do período</CardTitle>
@@ -176,7 +176,7 @@ export function MultasImportTable({ records, tratativaFilter, onTratativaFilterC
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Placa, condutor, AIT, centro de custo..."
-                className="w-[280px] bg-white pl-9"
+                className="w-[260px] bg-white pl-9"
               />
             </div>
             <Select value={gravidadeFilter} onValueChange={(value) => setGravidadeFilter(value as typeof gravidadeFilter)}>
@@ -232,113 +232,132 @@ export function MultasImportTable({ records, tratativaFilter, onTratativaFilterC
 
       <CardContent className="p-0">
         <div className="max-h-[640px] overflow-auto">
-          <Table>
+          <Table className="min-w-[940px] table-fixed text-[13px]">
+            <colgroup>
+              <col className="w-[10%]" />
+              <col className="w-[12%]" />
+              <col className="w-[13%]" />
+              <col className={actions ? "w-[21%]" : "w-[23%]"} />
+              <col className="w-[16%]" />
+              <col className="w-[13%]" />
+              <col className="w-[10%]" />
+              {actions ? <col className="w-[5%] min-w-[64px]" /> : null}
+            </colgroup>
             <TableHeader className="sticky top-0 z-10 bg-[#f6faf3]">
-              <TableRow className="hover:bg-[#f6faf3]">
-                <TableHead className="w-[150px]">Tratativa</TableHead>
-                <TableHead>Data</TableHead>
-                <TableHead>Veículo</TableHead>
-                <TableHead>Infração</TableHead>
-                <TableHead>Condutor</TableHead>
-                <TableHead>Situação da indicação</TableHead>
-                <TableHead className="text-right">Faturado</TableHead>
-                <TableHead className="text-right">Desconto RH</TableHead>
-                {actions ? <TableHead className="w-[92px]" /> : null}
+              <TableRow className="text-xs hover:bg-[#f6faf3]">
+                <TableHead className="h-9 pl-3">Tratativa</TableHead>
+                <TableHead className="h-9">Data · AIT</TableHead>
+                <TableHead className="h-9">Veículo</TableHead>
+                <TableHead className="h-9">Infração</TableHead>
+                <TableHead className="h-9">Condutor</TableHead>
+                <TableHead className="h-9">Indicação</TableHead>
+                <TableHead className="h-9 text-right">Faturado · RH</TableHead>
+                {actions ? <TableHead className="h-9" /> : null}
               </TableRow>
             </TableHeader>
             <TableBody>
               {filtered.map((record) => (
                 <TableRow
                   key={record.id}
-                  className="cursor-pointer align-top"
+                  className="cursor-pointer"
                   style={{ boxShadow: `inset 4px 0 0 ${MULTA_TRATATIVA_COLORS[record.tratativa].solid}` }}
                   onClick={() => setSelectedId(record.id)}
                 >
-                  <TableCell>
-                    <TratativaBadge tratativa={record.tratativa} />
+                  <TableCell className="py-1.5 pl-3">
+                    <TratativaBadge tratativa={record.tratativa} className="px-2 text-[11px]" />
                   </TableCell>
-                  <TableCell className="whitespace-nowrap text-sm text-slate-700">{formatMultaDate(record.dataInfracao, true)}</TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-1.5">
+                  <TableCell className="py-1.5">
+                    <div className="truncate text-slate-700">{formatMultaDate(record.dataInfracao, true)}</div>
+                    <div className="truncate font-mono text-[11px] font-semibold text-slate-600" title={record.ait ? `AIT ${record.ait}` : "AIT não informado"}>
+                      {record.ait ? `AIT ${record.ait}` : <span className="font-sans font-normal text-slate-400">Sem AIT</span>}
+                    </div>
+                  </TableCell>
+                  <TableCell className="py-1.5">
+                    <div className="flex items-center gap-1">
                       <span className="font-semibold text-slate-900">{record.placa}</span>
                       <OrigemBadge record={record} />
                     </div>
-                    <div className="max-w-[200px] truncate text-xs text-slate-500" title={record.modelo}>
+                    <div className="truncate text-[11px] text-slate-500" title={record.modelo}>
                       {record.modelo || "-"}
                     </div>
                   </TableCell>
-                  <TableCell>
-                    <div className="max-w-[260px] truncate text-sm text-slate-800" title={record.descricaoInfracao}>
+                  <TableCell className="py-1.5">
+                    <div className="truncate text-slate-800" title={record.descricaoInfracao}>
                       {record.descricaoInfracao || "-"}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
+                    <div className="flex items-center gap-1.5 truncate text-[11px] text-slate-500">
                       <GravidadeBadge gravidade={record.gravidade} />
                       {record.pontos !== null ? <span>· {record.pontos} pts</span> : null}
                       {record.tipoRegistro ? <span>· {record.tipoRegistro === "MULTA" ? "Multa" : "Notificação"}</span> : null}
                     </div>
                   </TableCell>
-                  <TableCell>
-                    <div className="max-w-[220px] truncate text-sm text-slate-800" title={record.condutor}>
+                  <TableCell className="py-1.5">
+                    <div className="truncate text-slate-800" title={record.condutor}>
                       {record.condutor || "-"}
                     </div>
-                    <div className="max-w-[220px] truncate text-xs text-slate-500" title={record.centroCusto}>
+                    <div className="truncate text-[11px] text-slate-500" title={record.centroCusto}>
                       {record.centroCusto || "Sem centro de custo"}
                     </div>
                   </TableCell>
-                  <TableCell>
-                    <div className="max-w-[220px] truncate text-sm text-slate-700" title={record.situacaoIndicacao}>
+                  <TableCell className="py-1.5">
+                    <div className="truncate text-slate-700" title={record.situacaoIndicacao}>
                       {record.situacaoIndicacao || "-"}
                     </div>
-                    <div className="text-xs text-slate-500">Limite: {formatMultaDate(record.dataLimiteEnvio)}</div>
+                    <div className="truncate text-[11px] text-slate-500">Limite {formatMultaDate(record.dataLimiteEnvio)}</div>
                   </TableCell>
-                  <TableCell className="whitespace-nowrap text-right font-semibold text-slate-900">
-                    {formatMultaCurrency(record.valorFaturado)}
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap text-right">
-                    <DescontoValue value={record.descontoRh} />
-                    {record.envioRhEm ? (
-                      <div className="mt-0.5 text-[0.7rem] font-medium text-emerald-700" title={envioRhTexto(record) ?? undefined}>
-                        Enviado ao RH {formatMultaDate(record.envioRhEm)}
-                      </div>
-                    ) : null}
+                  <TableCell className="py-1.5 text-right">
+                    <div className="font-semibold text-slate-900">{formatMultaCurrency(record.valorFaturado)}</div>
+                    <div className="truncate text-[11px]" title={envioRhTexto(record) ?? undefined}>
+                      {record.descontoRh === null ? (
+                        <span className="text-slate-400">RH -</span>
+                      ) : (
+                        <>
+                          <span className="text-slate-400">RH </span>
+                          <DescontoValue value={record.descontoRh} />
+                        </>
+                      )}
+                      {record.envioRhEm ? <span className="ml-1 text-emerald-700">✓</span> : null}
+                    </div>
                   </TableCell>
                   {actions ? (
-                    <TableCell className="whitespace-nowrap text-right">
-                      {record.condutor ? (
+                    <TableCell className="px-1 py-1.5 text-right">
+                      <div className="flex justify-end">
+                        {record.condutor ? (
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-7 w-7 text-slate-500 hover:text-slate-900"
+                            title="Gerar termo de desconto (PDF)"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              void actions.onTermo(record)
+                            }}
+                          >
+                            <FileText className="h-4 w-4" />
+                          </Button>
+                        ) : null}
                         <Button
                           type="button"
                           size="icon"
                           variant="ghost"
-                          className="h-8 w-8 text-slate-500 hover:text-slate-900"
-                          title="Gerar termo de desconto (PDF)"
+                          className="h-7 w-7 text-slate-500 hover:text-slate-900"
+                          title="Editar multa"
                           onClick={(event) => {
                             event.stopPropagation()
-                            void actions.onTermo(record)
+                            actions.onEdit(record)
                           }}
                         >
-                          <FileText className="h-4 w-4" />
+                          <Pencil className="h-4 w-4" />
                         </Button>
-                      ) : null}
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="h-8 w-8 text-slate-500 hover:text-slate-900"
-                        title="Editar multa"
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          actions.onEdit(record)
-                        }}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
+                      </div>
                     </TableCell>
                   ) : null}
                 </TableRow>
               ))}
               {filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={actions ? 9 : 8} className="py-10 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={actions ? 8 : 7} className="py-10 text-center text-sm text-muted-foreground">
                     Nenhuma multa encontrada com os filtros atuais.
                   </TableCell>
                 </TableRow>
