@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin"
 import { verifySession } from "@/lib/auth"
 import { USER_ROLES } from "@/lib/auth-shared"
+import { isRoleValidaParaSetor, isSetor, setorFromMetadata } from "@/lib/setores"
 import { NextResponse } from "next/server"
 
 type AuthMetadata = {
@@ -13,7 +14,7 @@ type AuthMetadata = {
 
 // GET - Listar todos os usuários (apenas mestre)
 export async function GET() {
-  const session = await verifySession()
+  const session = await verifySession("any")
   if (!session || session.role !== "mestre") {
     return NextResponse.json({ error: "Sem permissão" }, { status: 403 })
   }
@@ -38,16 +39,17 @@ export async function GET() {
       return NextResponse.json({ error: authUsersError.message }, { status: 500 })
     }
 
-    const metadataByUserId = new Map(
-      (authUsers?.users || []).map((user) => [user.id, user.user_metadata || {}])
-    )
+    const authUserById = new Map((authUsers?.users || []).map((user) => [user.id, user]))
 
     const users = (data || []).map((profile) => {
-      const metadata = metadataByUserId.get(profile.id)
+      const authUser = authUserById.get(profile.id)
+      const metadata = authUser?.user_metadata || {}
 
       return {
         ...profile,
         avatar_url: metadata?.avatar_url || profile.avatar_url || null,
+        // Mestre acessa todos os setores; os demais pertencem a um so.
+        setor: profile.role === "mestre" ? "todos" : setorFromMetadata(authUser?.app_metadata),
       }
     })
 
@@ -63,13 +65,14 @@ export async function GET() {
 
 // POST - Criar novo usuário (apenas mestre)
 export async function POST(request: Request) {
-  const session = await verifySession()
+  const session = await verifySession("any")
   if (!session || session.role !== "mestre") {
     return NextResponse.json({ error: "Sem permissão" }, { status: 403 })
   }
 
   const body = await request.json()
   const { email, password, nome, role } = body
+  const setor = body.setor ?? "frota"
 
   if (!email || !password || !nome || !role) {
     return NextResponse.json({ error: "Todos os campos são obrigatórios" }, { status: 400 })
@@ -77,6 +80,10 @@ export async function POST(request: Request) {
 
   if (!USER_ROLES.includes(role)) {
     return NextResponse.json({ error: "Tipo de acesso inválido" }, { status: 400 })
+  }
+
+  if (!isSetor(setor) || !isRoleValidaParaSetor(role, setor)) {
+    return NextResponse.json({ error: "Setor ou tipo de acesso inválido para o setor" }, { status: 400 })
   }
 
   try {
@@ -88,6 +95,8 @@ export async function POST(request: Request) {
       password,
       email_confirm: true,
       user_metadata: { nome, role, avatar_url: null, avatar_drive_file_id: null, avatar_mime_type: null },
+      // app_metadata so pode ser alterado pelo servidor: o usuario nao consegue trocar o proprio setor.
+      app_metadata: { setor },
     })
 
     let userId = authData.user?.id || null
@@ -136,6 +145,7 @@ export async function POST(request: Request) {
       const currentMetadata = (existingUser.user_metadata || {}) as AuthMetadata
       const { error: updateAuthError } = await supabase.auth.admin.updateUserById(userId, {
         password,
+        app_metadata: { ...(existingUser.app_metadata || {}), setor },
         user_metadata: {
           ...currentMetadata,
           nome,

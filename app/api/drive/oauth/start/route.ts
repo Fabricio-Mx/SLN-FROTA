@@ -23,7 +23,7 @@ export async function GET(req: Request) {
 
   // Navegacao direta pelo browser: manda para o login em vez de devolver JSON.
   if (!session) {
-    return NextResponse.redirect(new URL("/auth/login", req.url))
+    return NextResponse.redirect(new URL("/", req.url))
   }
 
   if (session.role !== "mestre" && !session.isMaster) {

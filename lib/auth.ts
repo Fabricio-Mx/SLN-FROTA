@@ -1,6 +1,8 @@
 // Server-only auth utilities (uses next/headers)
 import { cookies } from "next/headers"
 import type { AppUser } from "@/lib/types"
+import type { Setor } from "@/lib/setores"
+import { readSessionUser } from "@/lib/session-token"
 
 export const USER_SESSION_COOKIE = "app_user"
 export const SESSION_ACTIVITY_COOKIE = "app_last_activity"
@@ -27,8 +29,10 @@ export {
   canApproveOrdemServico,
 } from "@/lib/auth-shared"
 
-// Verifica a sessao do usuario a partir do cookie (server-only)
-export async function verifySession(): Promise<AppUser | null> {
+// Verifica a sessao do usuario a partir do cookie assinado (server-only).
+// Por padrao so aceita sessoes abertas no setor Frota: assim todas as rotas e APIs da frota
+// recusam quem entrou pelo Almoxarifado. Use "any" nas rotas comuns aos dois setores.
+export async function verifySession(setor: Setor | "any" = "frota"): Promise<AppUser | null> {
   try {
     const cookieStore = await cookies()
     const userCookie = cookieStore.get(USER_SESSION_COOKIE)
@@ -40,8 +44,10 @@ export async function verifySession(): Promise<AppUser | null> {
       return null
     }
 
-    const decoded = decodeURIComponent(userCookie.value)
-    return JSON.parse(decoded) as AppUser
+    const user = await readSessionUser(userCookie.value)
+    if (!user) return null
+    if (setor !== "any" && user.setor !== setor) return null
+    return user
   } catch {
     return null
   }

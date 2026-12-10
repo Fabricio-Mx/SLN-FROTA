@@ -2,6 +2,8 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 import { MASTER_CREDENTIALS } from '@/lib/auth-shared'
 import { SESSION_ACTIVITY_COOKIE, SESSION_IDLE_MS, USER_SESSION_COOKIE } from '@/lib/auth'
+import { readSessionUser } from '@/lib/session-token'
+import { SETOR_INFO, type Setor } from '@/lib/setores'
 
 const MASTER_DB_EMAIL = process.env.MASTER_DB_EMAIL || 'admin@sln.com'
 
@@ -25,21 +27,14 @@ export async function updateSession(request: NextRequest) {
 
   let hasMasterCookie = false
   let hasValidAppSession = false
-  const appUserCookie = request.cookies.get(USER_SESSION_COOKIE)?.value
+  let sessionSetor: Setor = 'frota'
+  const appUser = await readSessionUser(request.cookies.get(USER_SESSION_COOKIE)?.value)
   const lastActivityCookie = request.cookies.get(SESSION_ACTIVITY_COOKIE)?.value
-  if (appUserCookie) {
-    try {
-      const appUser = JSON.parse(decodeURIComponent(appUserCookie)) as {
-        isMaster?: boolean
-      }
-      hasMasterCookie = appUser?.isMaster === true
-
-      const lastActivityAt = Number(lastActivityCookie)
-      hasValidAppSession = Number.isFinite(lastActivityAt) && Date.now() - lastActivityAt <= SESSION_IDLE_MS
-    } catch {
-      hasMasterCookie = false
-      hasValidAppSession = false
-    }
+  if (appUser) {
+    hasMasterCookie = appUser.isMaster === true
+    sessionSetor = appUser.setor ?? 'frota'
+    const lastActivityAt = Number(lastActivityCookie)
+    hasValidAppSession = Number.isFinite(lastActivityAt) && Date.now() - lastActivityAt <= SESSION_IDLE_MS
   }
 
   const supabaseAuthCookieNames = getSupabaseAuthCookieNames(request)
@@ -102,32 +97,42 @@ export async function updateSession(request: NextRequest) {
     }
   }
 
-  // Redireciona para login se não autenticado e tentando acessar rotas protegidas
-  if (
-    !hasValidAppSession &&
-    !request.nextUrl.pathname.startsWith('/auth') &&
-    request.nextUrl.pathname !== '/'
-  ) {
+  const pathname = request.nextUrl.pathname
+  const redirectTo = (target: string) => {
     const url = request.nextUrl.clone()
-    url.pathname = '/auth/login'
-    const response = NextResponse.redirect(url)
+    url.pathname = target
+    url.search = ''
+    return NextResponse.redirect(url)
+  }
+
+  // Sem sessao: volta para a escolha de setor (pagina inicial).
+  if (!hasValidAppSession && !pathname.startsWith('/auth') && pathname !== '/') {
+    const response = redirectTo('/')
     response.cookies.set(USER_SESSION_COOKIE, '', { path: '/', maxAge: 0 })
     response.cookies.set(SESSION_ACTIVITY_COOKIE, '', { path: '/', maxAge: 0 })
     return response
   }
 
-  // Se usuário logado e na página de login, redireciona para dashboard
-  if (hasValidAppSession && request.nextUrl.pathname.startsWith('/auth')) {
-    const url = request.nextUrl.clone()
-    url.pathname = '/dashboard'
-    return NextResponse.redirect(url)
-  }
+  if (hasValidAppSession) {
+    const home = SETOR_INFO[sessionSetor].home
 
-  // Se usuário logado e na raiz, redireciona para dashboard
-  if (hasValidAppSession && request.nextUrl.pathname === '/') {
-    const url = request.nextUrl.clone()
-    url.pathname = '/dashboard'
-    return NextResponse.redirect(url)
+    // Logado na raiz ou no login: vai para a pagina inicial do setor da sessao.
+    if (pathname === '/' || pathname.startsWith('/auth')) {
+      return redirectTo(home)
+    }
+
+    // Cada sessao so enxerga as paginas do proprio setor.
+    const isAlmoxRoute = pathname === '/almoxarifado' || pathname.startsWith('/almoxarifado/')
+    const isFrotaRoute = pathname.startsWith('/dashboard')
+    // Gestao de usuarios: so o mestre, em qualquer setor.
+    const isAdminRoute = pathname.startsWith('/admin')
+    if (
+      (isAlmoxRoute && sessionSetor !== 'almoxarifado') ||
+      (isFrotaRoute && sessionSetor !== 'frota') ||
+      (isAdminRoute && appUser?.role !== 'mestre')
+    ) {
+      return redirectTo(home)
+    }
   }
 
   return supabaseResponse

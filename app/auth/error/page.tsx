@@ -19,7 +19,7 @@ export default function AuthErrorPage() {
           </p>
         </CardHeader>
         <CardContent className="text-center">
-          <Link href="/auth/login">
+          <Link href="/">
             <Button className="bg-[#7CB342] hover:bg-[#689F38] text-white">
               Voltar para o Login
             </Button>

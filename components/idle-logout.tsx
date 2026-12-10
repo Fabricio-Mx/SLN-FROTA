@@ -55,7 +55,7 @@ export function IdleLogout({ idleMs = DEFAULT_IDLE_MS }: IdleLogoutProps) {
       try {
         await logoutAction()
       } catch {
-        router.push("/auth/login")
+        router.push("/")
         router.refresh()
       }
     }

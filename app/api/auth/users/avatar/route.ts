@@ -22,7 +22,7 @@ function sanitizeName(value: string) {
 }
 
 export async function POST(request: Request) {
-  const session = await verifySession()
+  const session = await verifySession("any")
   if (!session || session.role !== "mestre") {
     return NextResponse.json({ error: "Sem permissão" }, { status: 403 })
   }

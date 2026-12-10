@@ -9,10 +9,12 @@ export default async function ProtectedLayout({
 }: {
   children: React.ReactNode
 }) {
-  const session = await verifySession()
+  // Paginas da frota e a gestao de usuarios. Cada pagina da frota confere o setor
+  // (getDashboardInitialUser); aqui basta ter uma sessao valida.
+  const session = await verifySession("any")
 
   if (!session) {
-    redirect("/auth/login")
+    redirect("/")
   }
 
   return (

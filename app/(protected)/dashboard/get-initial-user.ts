@@ -6,7 +6,8 @@ export async function getDashboardInitialUser(): Promise<AppUser> {
   const initialUser = await verifySession()
 
   if (!initialUser) {
-    redirect("/auth/login")
+    // Sem sessao ou sessao aberta em outro setor.
+    redirect("/")
   }
 
   return initialUser

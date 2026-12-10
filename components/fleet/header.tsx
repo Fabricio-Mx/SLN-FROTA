@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { SectionNav } from "@/components/dashboard/section-nav"
+import { SwitchSetorItem } from "@/components/auth/switch-setor-item"
 import { buildSidebarNavGroups, SIDEBAR_NAV_PALETTE, type DashboardSection } from "@/components/dashboard/nav-config"
 import type { UserRole } from "@/lib/types"
 import { ROLE_LABELS } from "@/lib/auth-shared"
@@ -177,6 +178,7 @@ export function Header({
 
               {userRole === "mestre" && (
                 <>
+                  <SwitchSetorItem destino="almoxarifado" />
                   <DropdownMenuItem asChild>
                     <Link href="/admin/usuarios" className="flex items-center gap-2 cursor-pointer">
                       <Users className="h-4 w-4" />

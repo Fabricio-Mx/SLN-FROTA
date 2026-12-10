@@ -6,7 +6,9 @@ import { useRouter } from "next/navigation"
 import Link from "next/link"
 import {
   ArrowLeft,
+  Boxes,
   Briefcase,
+  Car,
   Camera,
   Eye,
   Loader2,
@@ -53,6 +55,7 @@ import { toast } from "@/hooks/use-toast"
 import { ROLE_DESCRIPTIONS, ROLE_LABELS, USER_ROLES } from "@/lib/auth-shared"
 import { cn } from "@/lib/utils"
 import type { AppUser, UserRole } from "@/lib/types"
+import { ALMOX_ROLES, ALMOX_ROLE_DESCRIPTIONS, ALMOX_ROLE_LABELS, SETOR_INFO, type Setor } from "@/lib/setores"
 
 interface Profile {
   id: string
@@ -62,6 +65,36 @@ interface Profile {
   role: string
   is_admin: boolean
   created_at: string
+  setor?: Setor | "todos"
+}
+
+// Perfis que podem ser escolhidos em cada setor. O mestre acessa todos os setores.
+function rolesForSetor(setor: Setor): UserRole[] {
+  return setor === "almoxarifado" ? ["mestre", ...ALMOX_ROLES] : USER_ROLES
+}
+
+function roleLabel(role: UserRole, setor: Setor): string {
+  if (setor === "almoxarifado" && role in ALMOX_ROLE_LABELS) {
+    return ALMOX_ROLE_LABELS[role as keyof typeof ALMOX_ROLE_LABELS]
+  }
+  return ROLE_LABELS[role] ?? role
+}
+
+function roleDescription(role: UserRole, setor: Setor): string {
+  if (setor === "almoxarifado" && role in ALMOX_ROLE_DESCRIPTIONS) {
+    return ALMOX_ROLE_DESCRIPTIONS[role as keyof typeof ALMOX_ROLE_DESCRIPTIONS]
+  }
+  return ROLE_DESCRIPTIONS[role]
+}
+
+const SETOR_BADGE: Record<Setor | "todos", { label: string; className: string; icon: React.ReactNode }> = {
+  frota: { label: "Frota", className: "bg-[#f1f8e9] text-[#4c6b28] border-[#dcecc4]", icon: <Car className="h-3.5 w-3.5" /> },
+  almoxarifado: {
+    label: "Almoxarifado",
+    className: "bg-[#fff5e8] text-[#9a5a0c] border-[#f6dcb5]",
+    icon: <Boxes className="h-3.5 w-3.5" />,
+  },
+  todos: { label: "Todos os setores", className: "bg-amber-50 text-amber-800 border-amber-200", icon: <Shield className="h-3.5 w-3.5" /> },
 }
 
 const ROLE_STYLES: Record<UserRole, { icon: React.ReactNode; color: string; dot: string }> = {
@@ -113,11 +146,13 @@ export default function AdminUsuariosPage() {
   const [deletingProfile, setDeletingProfile] = useState<Profile | null>(null)
   const [search, setSearch] = useState("")
   const [roleFilter, setRoleFilter] = useState<"todos" | UserRole>("todos")
+  const [setorFilter, setSetorFilter] = useState<"todos" | Setor>("todos")
   const [newUser, setNewUser] = useState({
     email: "",
     password: "",
     nome: "",
     role: "consulta" as UserRole,
+    setor: "frota" as Setor,
   })
   const [newUserAvatarFile, setNewUserAvatarFile] = useState<File | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -160,7 +195,7 @@ export default function AdminUsuariosPage() {
         setProfiles(usersData.users)
       }
     } catch {
-      router.push("/auth/login")
+      router.push("/")
     } finally {
       setIsLoading(false)
     }
@@ -171,11 +206,12 @@ export default function AdminUsuariosPage() {
   }, [checkAccessAndLoad])
 
   const roleCounts = useMemo(() => {
-    const counts = Object.fromEntries(USER_ROLES.map((role) => [role, 0])) as Record<UserRole, number>
+    const counts = { mestre: 0, frota: 0, almoxarifado: 0 }
 
     for (const profile of profiles) {
-      const role = (profile.role || "consulta") as UserRole
-      if (role in counts) counts[role] += 1
+      if (profile.role === "mestre") counts.mestre += 1
+      else if (profile.setor === "almoxarifado") counts.almoxarifado += 1
+      else counts.frota += 1
     }
 
     return counts
@@ -187,6 +223,7 @@ export default function AdminUsuariosPage() {
     return profiles.filter((profile) => {
       const role = (profile.role || "consulta") as UserRole
       if (roleFilter !== "todos" && role !== roleFilter) return false
+      if (setorFilter !== "todos" && role !== "mestre" && (profile.setor ?? "frota") !== setorFilter) return false
       if (!term) return true
 
       return (
@@ -194,7 +231,7 @@ export default function AdminUsuariosPage() {
         normalizeText(profile.email).includes(term)
       )
     })
-  }, [profiles, search, roleFilter])
+  }, [profiles, search, roleFilter, setorFilter])
 
   const validateForm = () => {
     const newErrors: Record<string, string> = {}
@@ -252,7 +289,7 @@ export default function AdminUsuariosPage() {
 
       toast({ title: "Sucesso", description: data?.message || "Usuário criado com sucesso!" })
       setIsModalOpen(false)
-      setNewUser({ email: "", password: "", nome: "", role: "consulta" })
+      setNewUser({ email: "", password: "", nome: "", role: "consulta", setor: "frota" })
       setNewUserAvatarFile(null)
       setErrors({})
       checkAccessAndLoad()
@@ -313,13 +350,20 @@ export default function AdminUsuariosPage() {
 
   const handleChangeRole = async (userId: string, newRole: string) => {
     const previousProfiles = profiles
-    setProfiles((current) => current.map((p) => (p.id === userId ? { ...p, role: newRole } : p)))
+    const target = profiles.find((p) => p.id === userId)
+    // Ao deixar de ser mestre, o usuario passa a pertencer a um setor so.
+    const setorAtual: Setor = target?.setor === "almoxarifado" ? "almoxarifado" : "frota"
+    setProfiles((current) =>
+      current.map((p) =>
+        p.id === userId ? { ...p, role: newRole, setor: newRole === "mestre" ? "todos" : setorAtual } : p
+      )
+    )
 
     try {
       const res = await fetch(`/api/auth/users/${userId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role: newRole }),
+        body: JSON.stringify(newRole === "mestre" ? { role: newRole } : { role: newRole, setor: setorAtual }),
       })
 
       if (!res.ok) {
@@ -331,6 +375,38 @@ export default function AdminUsuariosPage() {
       toast({
         title: "Permissão atualizada",
         description: `Novo acesso: ${ROLE_LABELS[newRole as UserRole] ?? newRole}.`,
+      })
+    } catch {
+      setProfiles(previousProfiles)
+      toast({ title: "Erro", description: "Erro ao atualizar.", variant: "destructive" })
+    }
+  }
+
+  const handleChangeSetor = async (userId: string, novoSetor: Setor) => {
+    const previousProfiles = profiles
+    const target = profiles.find((p) => p.id === userId)
+    if (!target) return
+    // Perfis exclusivos da frota (RH, Logístico) viram Consulta no almoxarifado.
+    const role = target.role as UserRole
+    const novoRole = rolesForSetor(novoSetor).includes(role) ? role : "consulta"
+    setProfiles((current) => current.map((p) => (p.id === userId ? { ...p, setor: novoSetor, role: novoRole } : p)))
+
+    try {
+      const res = await fetch(`/api/auth/users/${userId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ setor: novoSetor, role: novoRole }),
+      })
+
+      if (!res.ok) {
+        setProfiles(previousProfiles)
+        toast({ title: "Erro", description: "Erro ao alterar o setor.", variant: "destructive" })
+        return
+      }
+
+      toast({
+        title: "Setor atualizado",
+        description: `${target.nome || target.email} agora acessa ${SETOR_INFO[novoSetor].label}. Vale a partir do próximo login.`,
       })
     } catch {
       setProfiles(previousProfiles)
@@ -359,7 +435,7 @@ export default function AdminUsuariosPage() {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
             <Button asChild variant="outline" size="icon" className="rounded-xl bg-transparent">
-              <Link href="/dashboard" aria-label="Voltar ao painel">
+              <Link href={SETOR_INFO[currentUser.setor ?? "frota"].home} aria-label="Voltar ao painel">
                 <ArrowLeft className="h-4 w-4" />
               </Link>
             </Button>
@@ -399,18 +475,22 @@ export default function AdminUsuariosPage() {
             </CardContent>
           </Card>
 
-          {(["mestre", "administrativo", "consulta"] as UserRole[]).map((role) => (
-            <Card key={role} className={CARD_CLASS}>
+          {(
+            [
+              { key: "mestre", label: "Mestre", hint: "Acessa todos os setores", badge: SETOR_BADGE.todos },
+              { key: "frota", label: "Setor Frota", hint: "Logins da frota", badge: SETOR_BADGE.frota },
+              { key: "almoxarifado", label: "Setor Almoxarifado", hint: "Logins do almoxarifado", badge: SETOR_BADGE.almoxarifado },
+            ] as const
+          ).map((item) => (
+            <Card key={item.key} className={CARD_CLASS}>
               <CardContent className="flex items-start justify-between gap-4 p-5">
                 <div className="space-y-1">
-                  <p className="text-sm font-semibold text-muted-foreground">{ROLE_LABELS[role]}</p>
-                  <p className="text-2xl font-bold text-slate-900">{roleCounts[role]}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {role === "mestre" ? "Acesso total ao sistema" : role === "consulta" ? "Somente leitura" : "Operação do dia a dia"}
-                  </p>
+                  <p className="text-sm font-semibold text-muted-foreground">{item.label}</p>
+                  <p className="text-2xl font-bold text-slate-900">{roleCounts[item.key]}</p>
+                  <p className="text-xs text-muted-foreground">{item.hint}</p>
                 </div>
-                <span className={cn("flex h-10 w-10 items-center justify-center rounded-xl", ROLE_STYLES[role].color)}>
-                  {ROLE_STYLES[role].icon}
+                <span className={cn("flex h-10 w-10 items-center justify-center rounded-xl border", item.badge.className)}>
+                  {item.badge.icon}
                 </span>
               </CardContent>
             </Card>
@@ -458,6 +538,17 @@ export default function AdminUsuariosPage() {
                   />
                 </div>
 
+                <Select value={setorFilter} onValueChange={(value) => setSetorFilter(value as "todos" | Setor)}>
+                  <SelectTrigger className="w-[170px]">
+                    <SelectValue placeholder="Todos os setores" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todos">Todos os setores</SelectItem>
+                    <SelectItem value="frota">Frota</SelectItem>
+                    <SelectItem value="almoxarifado">Almoxarifado</SelectItem>
+                  </SelectContent>
+                </Select>
+
                 <Select value={roleFilter} onValueChange={(value) => setRoleFilter(value as "todos" | UserRole)}>
                   <SelectTrigger className="w-[180px]">
                     <SelectValue placeholder="Todos os acessos" />
@@ -494,6 +585,7 @@ export default function AdminUsuariosPage() {
                   <TableHeader>
                     <TableRow className="bg-muted/40">
                       <TableHead className="font-semibold">Usuário</TableHead>
+                      <TableHead className="font-semibold">Setor</TableHead>
                       <TableHead className="font-semibold">Tipo de Acesso</TableHead>
                       <TableHead className="font-semibold">Criado em</TableHead>
                       <TableHead className="w-[120px] text-right font-semibold">Ações</TableHead>
@@ -503,6 +595,7 @@ export default function AdminUsuariosPage() {
                     {filteredProfiles.map((profile) => {
                       const role = (profile.role || "consulta") as UserRole
                       const style = ROLE_STYLES[role] || ROLE_STYLES.consulta
+                      const setor: Setor = profile.setor === "almoxarifado" ? "almoxarifado" : "frota"
                       const isUploading = uploadingAvatarForUserId === profile.id
                       const isCurrentUser = profile.id === currentUser.id
 
@@ -564,21 +657,45 @@ export default function AdminUsuariosPage() {
                           </TableCell>
 
                           <TableCell>
+                            {role === "mestre" ? (
+                              <Badge variant="outline" className={cn("gap-1 text-xs", SETOR_BADGE.todos.className)}>
+                                {SETOR_BADGE.todos.icon}
+                                {SETOR_BADGE.todos.label}
+                              </Badge>
+                            ) : (
+                              <Select value={setor} onValueChange={(value) => handleChangeSetor(profile.id, value as Setor)}>
+                                <SelectTrigger className="h-9 w-44 bg-transparent">
+                                  <SelectValue>
+                                    <Badge variant="outline" className={cn("gap-1 text-xs", SETOR_BADGE[setor].className)}>
+                                      {SETOR_BADGE[setor].icon}
+                                      {SETOR_BADGE[setor].label}
+                                    </Badge>
+                                  </SelectValue>
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="frota">Frota</SelectItem>
+                                  <SelectItem value="almoxarifado">Almoxarifado</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            )}
+                          </TableCell>
+
+                          <TableCell>
                             <Select value={role} onValueChange={(value) => handleChangeRole(profile.id, value)}>
                               <SelectTrigger className="h-9 w-48 bg-transparent">
                                 <SelectValue>
                                   <Badge variant="outline" className={cn("gap-1 text-xs", style.color)}>
                                     {style.icon}
-                                    {ROLE_LABELS[role]}
+                                    {roleLabel(role, setor)}
                                   </Badge>
                                 </SelectValue>
                               </SelectTrigger>
                               <SelectContent>
-                                {USER_ROLES.map((item) => (
+                                {rolesForSetor(setor).map((item) => (
                                   <SelectItem key={item} value={item}>
                                     <span className="flex items-center gap-2">
                                       <span className={cn("h-2 w-2 rounded-full", ROLE_STYLES[item].dot)} />
-                                      {ROLE_LABELS[item]}
+                                      {roleLabel(item, setor)}
                                     </span>
                                   </SelectItem>
                                 ))}
@@ -673,6 +790,40 @@ export default function AdminUsuariosPage() {
             </div>
 
             <div className="grid gap-2">
+              <Label>Setor</Label>
+              <div className="grid grid-cols-2 gap-2">
+                {(["frota", "almoxarifado"] as Setor[]).map((setor) => {
+                  const active = newUser.setor === setor
+                  return (
+                    <button
+                      key={setor}
+                      type="button"
+                      onClick={() =>
+                        setNewUser({
+                          ...newUser,
+                          setor,
+                          role: rolesForSetor(setor).includes(newUser.role) ? newUser.role : "consulta",
+                        })
+                      }
+                      className={cn(
+                        "flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-sm font-medium transition-colors",
+                        active ? SETOR_BADGE[setor].className + " ring-2 ring-offset-1 ring-current/20" : "border-border text-muted-foreground hover:bg-muted/40"
+                      )}
+                    >
+                      {SETOR_BADGE[setor].icon}
+                      {SETOR_INFO[setor].label}
+                    </button>
+                  )
+                })}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {newUser.role === "mestre"
+                  ? "O perfil Mestre entra em todos os setores."
+                  : `Este login só vai conseguir entrar em ${SETOR_INFO[newUser.setor].label}.`}
+              </p>
+            </div>
+
+            <div className="grid gap-2">
               <Label>Tipo de Acesso</Label>
               <Select
                 value={newUser.role}
@@ -682,17 +833,17 @@ export default function AdminUsuariosPage() {
                   <SelectValue className="block max-w-full truncate" placeholder="Selecione o tipo de acesso" />
                 </SelectTrigger>
                 <SelectContent>
-                  {USER_ROLES.map((r) => (
+                  {rolesForSetor(newUser.setor).map((r) => (
                     <SelectItem key={r} value={r}>
                       <span className="flex items-center gap-2">
                         <span className={cn("h-2 w-2 rounded-full", ROLE_STYLES[r].dot)} />
-                        <span className="font-medium">{ROLE_LABELS[r]}</span>
+                        <span className="font-medium">{roleLabel(r, newUser.setor)}</span>
                       </span>
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
-              <p className="text-xs text-muted-foreground">{ROLE_DESCRIPTIONS[newUser.role]}</p>
+              <p className="text-xs text-muted-foreground">{roleDescription(newUser.role, newUser.setor)}</p>
             </div>
 
             <div className="flex gap-3 border-t border-border pt-4">

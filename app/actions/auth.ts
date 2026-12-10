@@ -3,8 +3,10 @@
 import { cookies } from "next/headers"
 import { redirect } from "next/navigation"
 import { isMasterLogin, getMasterUser, MASTER_CREDENTIALS } from "@/lib/auth-shared"
-import { SESSION_ACTIVITY_COOKIE, USER_SESSION_COOKIE } from "@/lib/auth"
+import { SESSION_ACTIVITY_COOKIE, USER_SESSION_COOKIE, verifySession } from "@/lib/auth"
 import { createAdminClient } from "@/lib/supabase/admin"
+import { SETOR_INFO, isSetor, setorFromMetadata, type Setor } from "@/lib/setores"
+import { readSessionUser, signSessionUser } from "@/lib/session-token"
 import type { AppUser } from "@/lib/types"
 
 const MASTER_DB_EMAIL = process.env.MASTER_DB_EMAIL || "admin@sln.com"
@@ -19,7 +21,7 @@ async function setSessionCookies(user: AppUser) {
     maxAge: 60 * 60 * 24 * 7,
   }
 
-  cookieStore.set(USER_SESSION_COOKIE, JSON.stringify(user), baseOptions)
+  cookieStore.set(USER_SESSION_COOKIE, await signSessionUser(user), baseOptions)
   cookieStore.set(SESSION_ACTIVITY_COOKIE, String(Date.now()), baseOptions)
 }
 
@@ -71,8 +73,15 @@ async function ensureMasterUser(): Promise<AppUser | null> {
   }
 }
 
-export async function loginAction(email: string, password: string): Promise<{ success: boolean; error?: string }> {
-  // 1. Verificar login mestre
+type LoginResult = { success: boolean; error?: string; redirectTo?: string }
+
+export async function loginAction(email: string, password: string, setorEscolhido: string): Promise<LoginResult> {
+  if (!isSetor(setorEscolhido)) {
+    return { success: false, error: "Escolha o setor antes de entrar." }
+  }
+  const setor: Setor = setorEscolhido
+
+  // 1. Verificar login mestre (acessa todos os setores)
   if (isMasterLogin(email, password)) {
     const { createClient } = await import("@/lib/supabase/server")
     const supabase = await createClient()
@@ -87,8 +96,8 @@ export async function loginAction(email: string, password: string): Promise<{ su
       return { success: false, error: "Falha ao iniciar a sessão mestre." }
     }
 
-    await setSessionCookies(masterUser)
-    return { success: true }
+    await setSessionCookies({ ...masterUser, setor })
+    return { success: true, redirectTo: SETOR_INFO[setor].home }
   }
 
   // 2. Tentar login via Supabase
@@ -111,21 +120,45 @@ export async function loginAction(email: string, password: string): Promise<{ su
       .eq("id", data.user.id)
       .single()
 
-    const appUser = {
+    const role = profile?.role || data.user.user_metadata?.role || "consulta"
+    const setorDoUsuario = setorFromMetadata(data.user.app_metadata)
+
+    // Cada login pertence a um setor. So o mestre entra nos dois.
+    if (role !== "mestre" && setorDoUsuario !== setor) {
+      await supabase.auth.signOut()
+      return {
+        success: false,
+        error: `Este usuário não tem acesso a ${SETOR_INFO[setor].label}. Volte e escolha o setor ${SETOR_INFO[setorDoUsuario].label}.`,
+      }
+    }
+
+    const appUser: AppUser = {
       id: data.user.id,
       email: data.user.email || email,
       nome: profile?.nome || data.user.user_metadata?.nome || email,
-      role: profile?.role || data.user.user_metadata?.role || "consulta",
+      role,
       avatarUrl: profile?.avatar_url || data.user.user_metadata?.avatar_url || null,
       isMaster: false,
+      setor,
     }
 
     await setSessionCookies(appUser)
 
-    return { success: true }
+    return { success: true, redirectTo: SETOR_INFO[setor].home }
   } catch {
     return { success: false, error: "Erro interno. Tente novamente." }
   }
+}
+
+// Troca o setor da sessao sem novo login. Permitido apenas ao perfil mestre.
+export async function switchSetorAction(setorDestino: string): Promise<LoginResult> {
+  if (!isSetor(setorDestino)) return { success: false, error: "Setor inválido." }
+  const session = await verifySession("any")
+  if (!session || session.role !== "mestre") {
+    return { success: false, error: "Apenas o perfil Mestre pode trocar de setor." }
+  }
+  await setSessionCookies({ ...session, setor: setorDestino })
+  return { success: true, redirectTo: SETOR_INFO[setorDestino].home }
 }
 
 export async function logoutAction() {
@@ -149,7 +182,7 @@ export async function logoutAction() {
     maxAge: 0,
   })
 
-  redirect("/auth/login")
+  redirect("/")
 }
 
 export async function touchSessionActivityAction() {
@@ -174,11 +207,5 @@ export async function getCurrentUser() {
   const cookieStore = await cookies()
   const userCookie = cookieStore.get(USER_SESSION_COOKIE)
 
-  if (!userCookie?.value) return null
-
-  try {
-    return JSON.parse(userCookie.value)
-  } catch {
-    return null
-  }
+  return readSessionUser(userCookie?.value)
 }

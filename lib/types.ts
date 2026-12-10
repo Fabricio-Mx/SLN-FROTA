@@ -7,6 +7,8 @@ export interface AppUser {
   role: UserRole
   avatarUrl?: string | null
   isMaster?: boolean
+  // Setor em que a sessao esta aberta. So o mestre pode trocar sem novo login.
+  setor?: import("@/lib/setores").Setor
 }
 
 export type EmpresaLocacao = 'localiza' | 'lok_motors' | '4loc' | 'veiculo_sln' | string

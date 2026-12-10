@@ -2,6 +2,7 @@ import { createAdminClient } from "@/lib/supabase/admin"
 import { deleteLocalAvatar } from "@/lib/avatar-storage"
 import { verifySession } from "@/lib/auth"
 import { USER_ROLES } from "@/lib/auth-shared"
+import { isRoleValidaParaSetor, isSetor, setorFromMetadata } from "@/lib/setores"
 import { NextResponse } from "next/server"
 
 // DELETE - Remover usuário (apenas mestre)
@@ -9,7 +10,7 @@ export async function DELETE(
   _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await verifySession()
+  const session = await verifySession("any")
   if (!session || session.role !== "mestre") {
     return NextResponse.json({ error: "Sem permissão" }, { status: 403 })
   }
@@ -77,7 +78,7 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await verifySession()
+  const session = await verifySession("any")
   if (!session || session.role !== "mestre") {
     return NextResponse.json({ error: "Sem permissão" }, { status: 403 })
   }
@@ -85,13 +86,27 @@ export async function PATCH(
   const { id } = await params
   const body = await request.json()
   const { role, nome } = body
+  const setor = body.setor
 
   if (role && !USER_ROLES.includes(role)) {
     return NextResponse.json({ error: "Tipo de acesso inválido" }, { status: 400 })
   }
 
+  if (setor !== undefined && !isSetor(setor)) {
+    return NextResponse.json({ error: "Setor inválido" }, { status: 400 })
+  }
+
   try {
     const supabase = createAdminClient()
+
+    const { data: currentAuth, error: currentAuthError } = await supabase.auth.admin.getUserById(id)
+    if (currentAuthError || !currentAuth.user) {
+      return NextResponse.json({ error: "Usuário não encontrado" }, { status: 404 })
+    }
+    const setorFinal = setor ?? setorFromMetadata(currentAuth.user.app_metadata)
+    if (role && !isRoleValidaParaSetor(role, setorFinal)) {
+      return NextResponse.json({ error: "Tipo de acesso inválido para o setor" }, { status: 400 })
+    }
 
     const updateData: Record<string, string | boolean> = { updated_at: new Date().toISOString() }
     if (role) updateData.role = role
@@ -107,9 +122,8 @@ export async function PATCH(
       return NextResponse.json({ error: error.message }, { status: 500 })
     }
 
-    if (role || nome) {
-      const { data: authUser } = await supabase.auth.admin.getUserById(id)
-      const currentMetadata = authUser.user?.user_metadata || {}
+    if (role || nome || setor) {
+      const currentMetadata = currentAuth.user.user_metadata || {}
 
       await supabase.auth.admin.updateUserById(id, {
         user_metadata: {
@@ -117,6 +131,7 @@ export async function PATCH(
           ...(nome ? { nome } : {}),
           ...(role ? { role } : {}),
         },
+        ...(setor ? { app_metadata: { ...(currentAuth.user.app_metadata || {}), setor } } : {}),
       })
     }
 
