@@ -89,7 +89,7 @@ export function LoginView({ setor }: { setor: Setor }) {
             <h1 className="text-[2rem] font-bold leading-tight text-white xl:text-4xl">
               {info.titulo}
             </h1>
-            <p className="text-base leading-relaxed text-white/60 xl:text-lg">
+            <p className="text-base leading-relaxed text-white/80 xl:text-lg">
               {info.descricao}
             </p>
 
@@ -98,7 +98,7 @@ export function LoginView({ setor }: { setor: Setor }) {
               {theme.features.map((item) => (
                 <div
                   key={item}
-                  className="flex items-center gap-2 text-xs text-white/70 xl:text-sm"
+                  className="flex items-center gap-2 text-xs text-white/90 xl:text-sm"
                 >
                   <ChevronRight className="h-4 w-4" style={{ color: theme.accent }} />
                   {item}
@@ -111,7 +111,7 @@ export function LoginView({ setor }: { setor: Setor }) {
         {/* Rodapé branding */}
         <div className="relative z-10 px-10 pb-6 text-center xl:px-16 xl:pb-8">
           <div className="mb-4 h-px bg-white/20 xl:mb-6" />
-          <p className="text-xs text-white/50 xl:text-sm">
+          <p className="text-xs text-white/65 xl:text-sm">
             SLN Construções e Engenharia
           </p>
         </div>

@@ -45,7 +45,7 @@ export function SetorSelection() {
           <h1 className="mt-3 max-w-md text-2xl font-bold leading-tight sm:text-3xl xl:text-[2.4rem]">
             Escolha o setor que você quer acessar
           </h1>
-          <p className="mt-3 max-w-md text-sm leading-relaxed text-white/55 sm:text-base">
+          <p className="mt-3 max-w-md text-sm leading-relaxed text-white/80 sm:text-base">
             Cada área da SLN com o seu painel, seus dados e seus acessos.
           </p>
         </section>
@@ -77,14 +77,19 @@ export function SetorSelection() {
                 </span>
 
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[0.65rem] font-semibold uppercase tracking-[0.22em] text-white/45">Setor</span>
+                  <span className="block text-[0.65rem] font-semibold uppercase tracking-[0.22em] text-white/70">Setor</span>
                   <span className="block text-lg font-bold leading-tight sm:text-xl">{info.label}</span>
-                  <span className="mt-1 block text-xs leading-relaxed text-white/55 sm:text-sm">{info.descricao}</span>
+                  <span className="mt-1 block text-[0.8rem] leading-relaxed text-white/85 sm:text-sm">{info.descricao}</span>
                   <span className="mt-2.5 flex flex-wrap gap-1.5">
                     {theme.features.map((feature) => (
                       <span
                         key={feature}
-                        className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[0.68rem] text-white/70"
+                        className="rounded-md border px-2 py-0.5 text-[0.72rem] font-semibold"
+                        style={{
+                          color: theme.light,
+                          backgroundColor: `${theme.accent}26`,
+                          borderColor: `${theme.accent}66`,
+                        }}
                       >
                         {feature}
                       </span>
@@ -102,14 +107,14 @@ export function SetorSelection() {
             )
           })}
 
-          <p className="mt-1 flex items-start gap-2 text-xs leading-relaxed text-white/45">
+          <p className="mt-1 flex items-start gap-2 text-xs leading-relaxed text-white/75">
             <ShieldCheck className="mt-px h-4 w-4 shrink-0 text-[#8bbe2f]" />
             Cada login tem acesso somente ao seu setor. Para obter acesso, fale com o administrador do sistema.
           </p>
         </section>
       </main>
 
-      <footer className="relative z-10 border-t border-white/5 py-4 text-center text-xs text-white/35">
+      <footer className="relative z-10 border-t border-white/5 py-4 text-center text-xs text-white/60">
         © {new Date().getFullYear()} SLN Construções e Engenharia
       </footer>
     </div>

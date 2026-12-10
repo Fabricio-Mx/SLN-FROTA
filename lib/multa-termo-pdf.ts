@@ -26,7 +26,7 @@ const BLANK = "________________"
 
 const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
 
-type Segment = { text: string; bold?: boolean }
+export type Segment = { text: string; bold?: boolean }
 
 function formatCpf(value: string | null): string {
   const digits = (value ?? "").replace(/\D/g, "")
@@ -47,7 +47,7 @@ function formatCurrency(value: number): string {
 }
 
 /** Remove caracteres que as fontes padrão do PDF (WinAnsi) não conseguem desenhar. */
-function makeSafe(font: PDFFont) {
+export function makeSafe(font: PDFFont) {
   return (text: string) =>
     Array.from(text.replace(/\s+/g, " "))
       .map((char) => {
@@ -64,12 +64,14 @@ function makeSafe(font: PDFFont) {
 type Word = { text: string; font: PDFFont; width: number; glue: boolean }
 
 /** Desenha um parágrafo com trechos em negrito, com quebra de linha e (opcionalmente) justificado. */
-function drawRichParagraph(
+export function drawRichParagraph(
   page: PDFPage,
   segments: Segment[],
   fonts: { regular: PDFFont; bold: PDFFont },
-  options: { x: number; y: number; width: number; justify?: boolean; indent?: number },
+  options: { x: number; y: number; width: number; justify?: boolean; indent?: number; size?: number; lineHeight?: number },
 ): number {
+  const fontSize = options.size ?? FONT_SIZE
+  const lineHeight = options.lineHeight ?? LINE_HEIGHT
   const words: Word[] = []
   let previousEndsWithSpace = true
   for (const segment of segments) {
@@ -83,12 +85,12 @@ function drawRichParagraph(
         glue = false
         continue
       }
-      words.push({ text: part, font, width: font.widthOfTextAtSize(part, FONT_SIZE), glue })
+      words.push({ text: part, font, width: font.widthOfTextAtSize(part, fontSize), glue })
       glue = false
     }
   }
 
-  const spaceWidth = fonts.regular.widthOfTextAtSize(" ", FONT_SIZE)
+  const spaceWidth = fonts.regular.widthOfTextAtSize(" ", fontSize)
   const lines: Word[][] = []
   let current: Word[] = []
   let currentWidth = options.indent ?? 0
@@ -115,16 +117,16 @@ function drawRichParagraph(
     let x = options.x + indent
     line.forEach((word, wordIndex) => {
       if (wordIndex > 0 && !word.glue) x += gap
-      page.drawText(word.text, { x, y, size: FONT_SIZE, font: word.font, color: rgb(0, 0, 0) })
+      page.drawText(word.text, { x, y, size: fontSize, font: word.font, color: rgb(0, 0, 0) })
       x += word.width
     })
-    y -= LINE_HEIGHT
+    y -= lineHeight
   })
 
   return y
 }
 
-function drawCentered(page: PDFPage, text: string, font: PDFFont, y: number, centerX: number, size = FONT_SIZE) {
+export function drawCentered(page: PDFPage, text: string, font: PDFFont, y: number, centerX: number, size = FONT_SIZE) {
   const safe = makeSafe(font)(text)
   const width = font.widthOfTextAtSize(safe, size)
   page.drawText(safe, { x: centerX - width / 2, y, size, font, color: rgb(0, 0, 0) })
