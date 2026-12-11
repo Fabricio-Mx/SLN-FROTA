@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { AlertTriangle, Boxes, Loader2, Pencil, Plus, Search, Trash2, Upload, Wallet } from "lucide-react"
+import { AlertTriangle, Boxes, FileSpreadsheet, Loader2, Pencil, Plus, Search, Trash2, Upload, Wallet } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -12,20 +12,21 @@ import { Switch } from "@/components/ui/switch"
 import { toast } from "@/hooks/use-toast"
 import { almoxFetch } from "@/components/almoxarifado/almox-api"
 import { ImportarPlanilhaDialog } from "@/components/almoxarifado/importar-planilha-dialog"
-import { ALMOX_UNIDADES, formatMoeda, formatQtd, type AlmoxMaterial } from "@/lib/almox-shared"
+import { ALMOX_UNIDADES, formatMoeda, formatQtd, type AlmoxMaterial, type AlmoxMovimento } from "@/lib/almox-shared"
 import { cn } from "@/lib/utils"
 
-type Props = { podeEditar: boolean; initialMateriais: AlmoxMaterial[]; loadError?: string | null }
+type Props = { podeEditar: boolean; initialMateriais: AlmoxMaterial[]; loadError?: string | null; usuarioNome?: string | null }
 
 type Filtro = "todos" | "baixo" | "zerado" | "inativos"
 
-export function MateriaisView({ podeEditar, initialMateriais, loadError }: Props) {
+export function MateriaisView({ podeEditar, initialMateriais, loadError, usuarioNome }: Props) {
   const [materiais, setMateriais] = useState(initialMateriais)
   const [busca, setBusca] = useState("")
   const [filtro, setFiltro] = useState<Filtro>("todos")
   const [editando, setEditando] = useState<AlmoxMaterial | null>(null)
   const [formOpen, setFormOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
+  const [exportando, setExportando] = useState(false)
 
   const ativos = materiais.filter((m) => m.ativo)
   const baixo = ativos.filter((m) => m.saldo > 0 && m.estoqueMinimo > 0 && m.saldo <= m.estoqueMinimo)
@@ -45,6 +46,25 @@ export function MateriaisView({ podeEditar, initialMateriais, loadError }: Props
   async function recarregar() {
     const res = await almoxFetch<{ materiais: AlmoxMaterial[] }>("/api/almoxarifado/materiais")
     setMateriais(res.materiais)
+  }
+
+  async function exportarRelatorio() {
+    setExportando(true)
+    try {
+      const [ent, sai, mats] = await Promise.all([
+        almoxFetch<{ movimentos: AlmoxMovimento[] }>("/api/almoxarifado/movimentos?tipo=entrada"),
+        almoxFetch<{ movimentos: AlmoxMovimento[] }>("/api/almoxarifado/movimentos?tipo=saida"),
+        almoxFetch<{ materiais: AlmoxMaterial[] }>("/api/almoxarifado/materiais"),
+      ])
+      setMateriais(mats.materiais)
+      const { downloadAlmoxReport } = await import("@/lib/almox-report-export")
+      await downloadAlmoxReport({ materiais: mats.materiais, entradas: ent.movimentos, saidas: sai.movimentos, geradoPor: usuarioNome })
+      toast({ title: "Relatório gerado", description: "O arquivo Excel foi baixado." })
+    } catch (err) {
+      toast({ title: "Não foi possível gerar o relatório", description: (err as Error).message, variant: "destructive" })
+    } finally {
+      setExportando(false)
+    }
   }
 
   async function excluir(m: AlmoxMaterial) {
@@ -85,8 +105,18 @@ export function MateriaisView({ podeEditar, initialMateriais, loadError }: Props
             <SelectItem value="inativos">Inativos</SelectItem>
           </SelectContent>
         </Select>
+        <div className="ml-auto flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            onClick={exportarRelatorio}
+            disabled={exportando || materiais.length === 0}
+            className="border-[#7CB342]/60 text-[#4d7f1f] hover:bg-[#7CB342]/10 hover:text-[#4d7f1f]"
+          >
+            {exportando ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />}
+            {exportando ? "Gerando relatório…" : "Exportar relatório"}
+          </Button>
         {podeEditar ? (
-          <div className="ml-auto flex flex-wrap gap-2">
+          <>
             <Button variant="outline" onClick={() => setImportOpen(true)}>
               <Upload className="h-4 w-4" /> Importar planilha
             </Button>
@@ -99,8 +129,9 @@ export function MateriaisView({ podeEditar, initialMateriais, loadError }: Props
             >
               <Plus className="h-4 w-4" /> Novo material
             </Button>
-          </div>
+          </>
         ) : null}
+        </div>
       </div>
 
       <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">

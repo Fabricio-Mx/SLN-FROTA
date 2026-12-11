@@ -18,7 +18,7 @@ export default async function AlmoxMateriaisPage() {
 
   return (
     <AlmoxShell user={user} section="materiais">
-      <MateriaisView podeEditar={canEditAlmox(user.role)} initialMateriais={materiais} loadError={loadError} />
+      <MateriaisView podeEditar={canEditAlmox(user.role)} initialMateriais={materiais} loadError={loadError} usuarioNome={user.nome} />
     </AlmoxShell>
   )
 }
