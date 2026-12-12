@@ -9,6 +9,7 @@ import {
   type CostCenterRecord,
 } from "@/lib/cost-center-shared"
 import { readLocalCostCenterData, saveLocalCostCenterData } from "@/lib/cost-center-storage"
+import { cachedValue, setCachedValue } from "@/lib/server-cache"
 import {
   describeDriveError,
   ensureFolder,
@@ -24,6 +25,8 @@ export const runtime = "nodejs"
 
 const FUEL_FOLDER_NAME = "combustivel"
 const COST_CENTER_DATA_FILE = "cost_center_data.json"
+/** Leitura vem do cache (o Drive leva ~3 s); toda gravação atualiza o cache. */
+const CACHE_KEY = "fuel:cost-center"
 
 function normalizeHeaderToken(value: string): string {
   return normalizeCostCenterDriverName(value).replace(/[^a-z0-9]/g, "")
@@ -136,6 +139,7 @@ async function persistCostCenterDataset(dataset: CostCenterDataset) {
   }
 
   const localPersisted = await saveLocalCostCenterData(dataset)
+  if (drivePersisted || localPersisted) setCachedValue(CACHE_KEY, { dataset, loadedFromDrive: drivePersisted })
 
   return {
     drivePersisted,
@@ -166,7 +170,7 @@ function upsertManualCostCenterRecord(
 export async function GET() {
   try {
     const driveConfigured = isDriveConfigured()
-    const { dataset, loadedFromDrive } = await loadCostCenterDataset()
+    const { dataset, loadedFromDrive } = await cachedValue(CACHE_KEY, loadCostCenterDataset)
     const warning =
       driveConfigured && !loadedFromDrive && dataset.records.length > 0
         ? "Centro de custo carregado do espelho local. Verifique o acesso da conta de serviço ao Drive."

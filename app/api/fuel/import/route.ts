@@ -28,6 +28,7 @@ import {
   readJsonFile,
   upsertJsonFile,
 } from "@/lib/google-drive"
+import { invalidateCachedValue } from "@/lib/server-cache"
 import { collectOdometerReadings, normalizePlate } from "@/lib/driver-links-shared"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { formatFuelDateTimeStorage } from "@/lib/fuel-datetime"
@@ -256,6 +257,8 @@ async function persistFuelStorage(currentRecords: FuelRecord[], history: FuelMon
   const localHistoryPersisted = await saveLocalFuelHistory(history)
   const localMetadataPersisted = await saveLocalFuelMetadata(metadata)
   const localPersisted = localDataPersisted && localHistoryPersisted && localMetadataPersisted
+  // A leitura (/api/fuel/data) guarda os dados tratados em cache: descarta para refletir a importação na hora.
+  invalidateCachedValue("fuel:data")
 
   return {
     drivePersisted,

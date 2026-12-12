@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { verifySession } from "@/lib/auth"
 import { normalizeFuelBudgetPlan, type FuelBudgetPlan } from "@/lib/fuel-budget-plan-shared"
 import { readLocalFuelBudgetPlan, saveLocalFuelBudgetPlan } from "@/lib/fuel-budget-plan-storage"
+import { cachedValue, setCachedValue } from "@/lib/server-cache"
 import {
   describeDriveError,
   ensureFolder,
@@ -17,6 +18,8 @@ export const runtime = "nodejs"
 
 const FUEL_FOLDER_NAME = "combustivel"
 const FUEL_BUDGET_PLAN_FILE = "fuel_budget_plan.json"
+/** Leitura vem do cache (o Drive leva ~3 s); toda gravação atualiza o cache. */
+const CACHE_KEY = "fuel:budget-plan"
 
 async function loadFuelBudgetPlan(): Promise<{ plan: FuelBudgetPlan; loadedFromDrive: boolean }> {
   let { plan } = await readLocalFuelBudgetPlan()
@@ -72,6 +75,7 @@ async function persistFuelBudgetPlan(plan: FuelBudgetPlan) {
   }
 
   const localPersisted = await saveLocalFuelBudgetPlan(plan)
+  if (drivePersisted || localPersisted) setCachedValue(CACHE_KEY, { plan, loadedFromDrive: drivePersisted })
 
   return {
     drivePersisted,
@@ -84,7 +88,7 @@ async function persistFuelBudgetPlan(plan: FuelBudgetPlan) {
 export async function GET() {
   try {
     const driveConfigured = isDriveConfigured()
-    const { plan, loadedFromDrive } = await loadFuelBudgetPlan()
+    const { plan, loadedFromDrive } = await cachedValue(CACHE_KEY, loadFuelBudgetPlan)
     const hasCollaborators = plan.centers.some((center) => center.collaborators.length > 0)
     const warning =
       driveConfigured && !loadedFromDrive && hasCollaborators

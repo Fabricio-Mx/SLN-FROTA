@@ -26,6 +26,7 @@ import {
   upsertJsonFile,
 } from "@/lib/google-drive"
 import { parseFuelDateTime } from "@/lib/fuel-datetime"
+import { cachedValue, invalidateCachedValue } from "@/lib/server-cache"
 
 export const runtime = "nodejs"
 
@@ -34,17 +35,8 @@ const FUEL_DATA_FILE = "fuel_data.json"
 const FUEL_HISTORY_FILE = "fuel_history.json"
 const FUEL_META_FILE = "fuel_meta.json"
 const WEEKLY_COMPARISON_COLORS = ["#4E8F57", "#4F9BC9", "#D89A4A", "#D86C61"]
-const FUEL_CACHE_TTL_MS = 60_000
-
-let fuelDataCache:
-  | {
-      cachedAt: number
-      currentRecords: FuelRecord[]
-      history: FuelMonthArchive[]
-      metadata: FuelImportMetadata
-      loadedFromDrive: boolean
-    }
-  | null = null
+/** Dados já tratados (limpeza, reconciliação dos meses, comparação semanal) ficam no cache do servidor. */
+const CACHE_KEY = "fuel:data"
 
 type WeeklyComparisonMonth = {
   key: string
@@ -195,27 +187,6 @@ function filterFuelRecordsByRange(
   })
 }
 
-function readFuelCache() {
-  if (!fuelDataCache) return null
-  if (Date.now() - fuelDataCache.cachedAt > FUEL_CACHE_TTL_MS) return null
-  return fuelDataCache
-}
-
-function writeFuelCache(
-  currentRecords: FuelRecord[],
-  history: FuelMonthArchive[],
-  metadata: FuelImportMetadata,
-  loadedFromDrive: boolean
-) {
-  fuelDataCache = {
-    cachedAt: Date.now(),
-    currentRecords,
-    history,
-    metadata,
-    loadedFromDrive,
-  }
-}
-
 async function syncFuelFilesToDrive(currentRecords: FuelRecord[], history: FuelMonthArchive[], metadata: FuelImportMetadata) {
   try {
     const rootId = getDriveRootFolderId()
@@ -239,6 +210,80 @@ async function syncFuelFilesToDrive(currentRecords: FuelRecord[], history: FuelM
   return false
 }
 
+async function loadFuelState() {
+  let currentRecords = await readLocalFuelData()
+  let history = await readLocalFuelHistory()
+  let metadata = await readLocalFuelMetadata()
+  let loadedFromDrive = false
+
+  try {
+    const rootId = getDriveRootFolderId()
+    const driveClients = await getDriveClients()
+
+    for (const drive of driveClients) {
+      try {
+        const fuelFolderId = await ensureFolder(drive, FUEL_FOLDER_NAME, rootId)
+        const currentFile = await findFile(drive, FUEL_DATA_FILE, fuelFolderId)
+        const historyFile = await findFile(drive, FUEL_HISTORY_FILE, fuelFolderId)
+        const metaFile = await findFile(drive, FUEL_META_FILE, fuelFolderId)
+
+        const driveCurrent = currentFile?.id ? await readJsonFile<FuelRecord[]>(drive, currentFile.id) : []
+        const driveHistory = historyFile?.id ? await readJsonFile<FuelMonthArchive[]>(drive, historyFile.id) : []
+        const driveMetadata = metaFile?.id ? await readJsonFile<FuelImportMetadata>(drive, metaFile.id) : null
+
+        if (currentFile?.id || historyFile?.id || metaFile?.id) {
+          currentRecords = Array.isArray(driveCurrent) ? driveCurrent : []
+          history = Array.isArray(driveHistory) ? driveHistory : []
+          metadata = {
+            lastImportedAt:
+              typeof driveMetadata?.lastImportedAt === "string"
+                ? driveMetadata.lastImportedAt
+                : currentFile?.modifiedTime ?? null,
+          }
+          await saveLocalFuelData(currentRecords)
+          await saveLocalFuelHistory(history)
+          await saveLocalFuelMetadata(metadata)
+          loadedFromDrive = true
+          break
+        }
+      } catch {
+        // Tenta o proximo cliente de autenticacao.
+      }
+    }
+  } catch {
+    // Cai para o espelho local abaixo.
+  }
+
+  const sanitized = sanitizeFuelStorage(currentRecords, history)
+  currentRecords = collapseFuelRecords(sanitized.currentRecords)
+  history = sanitized.history.map((month) => ({
+    ...month,
+    records: collapseFuelRecords(month.records),
+  }))
+
+  const reconciled = reconcileFuelMonths(currentRecords, history)
+  currentRecords = reconciled.currentRecords
+  history = reconciled.history
+
+  if (sanitized.removedCurrent > 0 || sanitized.removedHistory > 0 || reconciled.archivedMonths.length > 0) {
+    await saveLocalFuelData(currentRecords)
+    await saveLocalFuelHistory(history)
+    await saveLocalFuelMetadata(metadata)
+    await syncFuelFilesToDrive(currentRecords, history, metadata)
+  }
+
+  return {
+    currentRecords,
+    history,
+    metadata,
+    loadedFromDrive,
+    monthKey: getFuelMonthKey(new Date()),
+    allRecords: getAllFuelRecords(currentRecords, history),
+    availableMonths: getFuelMonthOptions(currentRecords, history),
+    weeklyComparison: buildWeeklyComparison(currentRecords, history),
+  }
+}
+
 export async function GET(req: Request) {
   try {
     const url = new URL(req.url)
@@ -249,84 +294,13 @@ export async function GET(req: Request) {
     const endExclusive = url.searchParams.get("endExclusive") === "true"
     const currentMonthKey = getFuelMonthKey(new Date())
     const driveConfigured = isDriveConfigured()
-    const cached = readFuelCache()
-    let currentRecords: FuelRecord[]
-    let history: FuelMonthArchive[]
-    let metadata: FuelImportMetadata
-    let loadedFromDrive: boolean
-
-    if (cached) {
-      currentRecords = cached.currentRecords
-      history = cached.history
-      metadata = cached.metadata
-      loadedFromDrive = cached.loadedFromDrive
-    } else {
-      currentRecords = await readLocalFuelData()
-      history = await readLocalFuelHistory()
-      metadata = await readLocalFuelMetadata()
-      loadedFromDrive = false
-
-      try {
-        const rootId = getDriveRootFolderId()
-        const driveClients = await getDriveClients()
-
-        for (const drive of driveClients) {
-          try {
-            const fuelFolderId = await ensureFolder(drive, FUEL_FOLDER_NAME, rootId)
-            const currentFile = await findFile(drive, FUEL_DATA_FILE, fuelFolderId)
-            const historyFile = await findFile(drive, FUEL_HISTORY_FILE, fuelFolderId)
-            const metaFile = await findFile(drive, FUEL_META_FILE, fuelFolderId)
-
-            const driveCurrent = currentFile?.id ? await readJsonFile<FuelRecord[]>(drive, currentFile.id) : []
-            const driveHistory = historyFile?.id ? await readJsonFile<FuelMonthArchive[]>(drive, historyFile.id) : []
-            const driveMetadata = metaFile?.id ? await readJsonFile<FuelImportMetadata>(drive, metaFile.id) : null
-
-            if (currentFile?.id || historyFile?.id || metaFile?.id) {
-              currentRecords = Array.isArray(driveCurrent) ? driveCurrent : []
-              history = Array.isArray(driveHistory) ? driveHistory : []
-              metadata = {
-                lastImportedAt:
-                  typeof driveMetadata?.lastImportedAt === "string"
-                    ? driveMetadata.lastImportedAt
-                    : currentFile?.modifiedTime ?? null,
-              }
-              await saveLocalFuelData(currentRecords)
-              await saveLocalFuelHistory(history)
-              await saveLocalFuelMetadata(metadata)
-              loadedFromDrive = true
-              break
-            }
-          } catch {
-            // Tenta o proximo cliente de autenticacao.
-          }
-        }
-      } catch {
-        // Cai para o espelho local abaixo.
-      }
-
-      writeFuelCache(currentRecords, history, metadata, loadedFromDrive)
+    let fuel = await cachedValue(CACHE_KEY, loadFuelState, { freshMs: 60_000 })
+    if (fuel.monthKey !== currentMonthKey) {
+      // Virou o mês: o arquivamento e a comparação semanal precisam ser refeitos.
+      invalidateCachedValue(CACHE_KEY)
+      fuel = await cachedValue(CACHE_KEY, loadFuelState, { freshMs: 60_000 })
     }
-
-    const sanitized = sanitizeFuelStorage(currentRecords, history)
-    currentRecords = collapseFuelRecords(sanitized.currentRecords)
-    history = sanitized.history.map((month) => ({
-      ...month,
-      records: collapseFuelRecords(month.records),
-    }))
-
-    const reconciled = reconcileFuelMonths(currentRecords, history)
-    currentRecords = reconciled.currentRecords
-    history = reconciled.history
-
-    if (sanitized.removedCurrent > 0 || sanitized.removedHistory > 0 || reconciled.archivedMonths.length > 0) {
-      await saveLocalFuelData(currentRecords)
-      await saveLocalFuelHistory(history)
-      await saveLocalFuelMetadata(metadata)
-      await syncFuelFilesToDrive(currentRecords, history, metadata)
-      writeFuelCache(currentRecords, history, metadata, loadedFromDrive)
-    }
-
-    const availableMonths = getFuelMonthOptions(currentRecords, history)
+    const { currentRecords, history, metadata, loadedFromDrive, availableMonths, weeklyComparison } = fuel
     const selectedMonth =
       requestedMonth && availableMonths.some((month) => month.month === requestedMonth)
         ? requestedMonth
@@ -334,11 +308,10 @@ export async function GET(req: Request) {
 
     const records =
       requestedStart && requestedEnd
-        ? filterFuelRecordsByRange(getAllFuelRecords(currentRecords, history), requestedStart, requestedEnd, dateField, endExclusive)
+        ? filterFuelRecordsByRange(fuel.allRecords, requestedStart, requestedEnd, dateField, endExclusive)
         : selectedMonth
           ? getFuelRecordsForMonth(selectedMonth, currentRecords, history)
           : []
-    const weeklyComparison = buildWeeklyComparison(currentRecords, history)
     const hasHistory = availableMonths.some((month) => month.recordCount > 0)
     const warning =
       records.length === 0 && !hasHistory

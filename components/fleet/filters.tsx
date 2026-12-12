@@ -102,7 +102,7 @@ export function Filters({ filters, onFiltersChange }: FiltersProps) {
       : "Buscar por placa, colaborador, modelo, chassi ou renavam..."
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3 rounded-2xl border border-border bg-card p-3 shadow-sm sm:p-4">
       {/* Barra de busca e filtro principal */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <Select
@@ -301,8 +301,8 @@ export function Filters({ filters, onFiltersChange }: FiltersProps) {
       </div>
       
       {/* Filtros rápidos de situação */}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium text-muted-foreground mr-1">Situação:</span>
+      <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-3">
+        <span className="mr-1 text-[0.7rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Filtros rápidos</span>
         <Button
           variant={filters.situacao === "todos" ? "default" : "outline"}
           size="sm"
@@ -354,7 +354,7 @@ export function Filters({ filters, onFiltersChange }: FiltersProps) {
           }
         >
           <CheckCircle2 className="h-3 w-3" />
-          Disponiveis
+          Disponíveis
         </Button>
         <Button
           variant={filters.situacao === "contrato_vencendo" ? "default" : "outline"}

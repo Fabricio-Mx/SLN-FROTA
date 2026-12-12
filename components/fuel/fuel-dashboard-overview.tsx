@@ -3,7 +3,8 @@
 import { useCallback, useMemo, useState } from "react"
 import useSWR from "swr"
 import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, LabelList, Line, Pie, PieChart, XAxis, YAxis } from "recharts"
-import { AlertTriangle, Building2, CalendarDays, CalendarRange, Droplets, Fuel, Receipt, TrendingUp, Users } from "lucide-react"
+import { AlertTriangle, Building2, CalendarDays, CalendarRange, Droplets, Fuel, Receipt, TrendingUp, Users, Wallet } from "lucide-react"
+import { cn } from "@/lib/utils"
 import { useFuelDataContext } from "@/components/fuel/fuel-data-provider"
 import { FuelCostCenterInsights } from "@/components/fuel/fuel-cost-center-insights"
 import { FuelBudgetOverviewPanel } from "@/components/fuel/fuel-budget-overview-panel"
@@ -418,6 +419,50 @@ type FuelDashboardOverviewProps = {
   onManageBudget?: () => void
 }
 
+const FUEL_KPI_TONES = {
+  violet: { card: "border-[#ddd1f5] bg-[linear-gradient(180deg,#f5f0ff_0%,#ece4fb_100%)] shadow-[0_10px_24px_rgba(124,58,237,0.10)]", icon: "border-[#ccb5fa] bg-[#ede2ff] text-[#5b1fc7]", glow: "bg-[#c3b0f2]/24" },
+  green: { card: "border-[#d3e8bf] bg-[linear-gradient(180deg,#f2f9ea_0%,#e6f3d7_100%)] shadow-[0_10px_24px_rgba(124,179,66,0.12)]", icon: "border-[#bfdda0] bg-[#e6f4d5] text-[#4d7f1f]", glow: "bg-[#a9d47c]/30" },
+  amber: { card: "border-[#f2e0b0] bg-[linear-gradient(180deg,#fffaeb_0%,#fdf1d0_100%)] shadow-[0_10px_24px_rgba(224,170,34,0.10)]", icon: "border-[#efd48a] bg-[#fff2c8] text-[#9a6b00]", glow: "bg-[#f1d27c]/26" },
+  blue: { card: "border-[#c7daf7] bg-[linear-gradient(180deg,#e7f2ff_0%,#dcebff_100%)] shadow-[0_10px_24px_rgba(89,133,201,0.10)]", icon: "border-[#a9caf8] bg-[#e1efff] text-[#1552a8]", glow: "bg-[#74a9f0]/24" },
+  teal: { card: "border-[#c8e9e4] bg-[linear-gradient(180deg,#eefaf7_0%,#e2f4ef_100%)] shadow-[0_10px_24px_rgba(21,154,140,0.10)]", icon: "border-[#added6] bg-[#dff5f0] text-[#0a6e64]", glow: "bg-[#98d9cf]/22" },
+} as const
+
+/** Cartão de indicador no mesmo padrão do Painel Geral da frota. */
+function FuelKpi({
+  tone,
+  icon: Icon,
+  value,
+  label,
+  helper,
+  helper2,
+}: {
+  tone: keyof typeof FUEL_KPI_TONES
+  icon: typeof Fuel
+  value: string
+  label: string
+  helper?: string
+  helper2?: string
+}) {
+  const style = FUEL_KPI_TONES[tone]
+  return (
+    <Card className={cn("relative overflow-hidden rounded-[1.35rem] border", style.card)}>
+      <div className={cn("absolute -right-3 -top-3 h-12 w-12 rounded-full blur-2xl", style.glow)} />
+      <div className="absolute inset-x-0 top-0 h-1 bg-[linear-gradient(90deg,rgba(255,255,255,0.7),rgba(255,255,255,0),rgba(255,255,255,0.55))]" />
+      <CardContent className="relative flex min-h-[98px] items-start gap-3 p-4">
+        <div className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-[0.95rem] border shadow-sm", style.icon)}>
+          <Icon className="h-4 w-4" />
+        </div>
+        <div className="min-w-0 flex-1 pt-0.5">
+          <p className="truncate text-[1.55rem] font-extrabold leading-none tracking-[-0.03em] text-slate-900">{value}</p>
+          <p className="mt-1.5 text-[0.88rem] font-semibold leading-tight text-slate-700">{label}</p>
+          {helper ? <p className="mt-1 text-[0.76rem] leading-tight text-slate-500">{helper}</p> : null}
+          {helper2 ? <p className="mt-0.5 text-[0.76rem] leading-tight text-slate-500">{helper2}</p> : null}
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
 export function FuelDashboardOverview({ isMaster = false, onManageBudget }: FuelDashboardOverviewProps = {}) {
   const {
     records,
@@ -430,6 +475,7 @@ export function FuelDashboardOverview({ isMaster = false, onManageBudget }: Fuel
     lastImportedAt,
     selectedMonth,
     setSelectedMonth,
+    isLoading: isFuelLoading,
   } = useFuelDataContext()
   const { lookup: costCenterLookup } = useFuelCostCenters()
   const { plan: budgetPlan, hasLoaded: hasBudgetPlanLoaded } = useFuelBudgetPlan()
@@ -482,7 +528,9 @@ export function FuelDashboardOverview({ isMaster = false, onManageBudget }: Fuel
   const [selectedWeeklyCenterKey, setSelectedWeeklyCenterKey] = useState<string | null>(null)
   const [weeklyRecordsSearch, setWeeklyRecordsSearch] = useState("")
   const billingCycle = useMemo(() => getFuelFinancialPostingCycleBounds(reportDate), [reportDate])
+  // Só busca depois que o mês chegou: antes disso a data de referência é "hoje" e o pedido sairia duplicado.
   const billingCycleKey = useMemo(() => {
+    if (isFuelLoading) return null
     const params = new URLSearchParams({
       start: toDateInputValue(billingCycle.start),
       end: toDateInputValue(billingCycle.end),
@@ -490,7 +538,7 @@ export function FuelDashboardOverview({ isMaster = false, onManageBudget }: Fuel
     })
 
     return `${FUEL_DATA_SWR_KEY}?${params.toString()}`
-  }, [billingCycle.end, billingCycle.start])
+  }, [billingCycle.end, billingCycle.start, isFuelLoading])
   const { data: billingCycleData } = useSWR<FuelResponse>(billingCycleKey, fuelFetcher, {
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
@@ -628,6 +676,7 @@ export function FuelDashboardOverview({ isMaster = false, onManageBudget }: Fuel
   }, [analyticsRange.end])
 
   const trendRangeKey = useMemo(() => {
+    if (isFuelLoading) return null
     const params = new URLSearchParams({
       start: toDateInputValue(trendRange.start),
       end: toDateInputValue(trendRange.end),
@@ -635,7 +684,7 @@ export function FuelDashboardOverview({ isMaster = false, onManageBudget }: Fuel
     })
 
     return `${FUEL_DATA_SWR_KEY}?${params.toString()}`
-  }, [trendRange.end, trendRange.start])
+  }, [isFuelLoading, trendRange.end, trendRange.start])
 
   const { data: trendRangeData } = useSWR<FuelResponse>(trendRangeKey, fuelFetcher, {
     revalidateOnFocus: false,
@@ -1313,6 +1362,45 @@ export function FuelDashboardOverview({ isMaster = false, onManageBudget }: Fuel
         </CardContent>
       </Card>
 
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <FuelKpi
+          tone="violet"
+          icon={Fuel}
+          value={formatCurrency(billingCycleFuelTotal)}
+          label="Faturamento mensal"
+          helper={`Ciclo ${formatShortDate(billingCycle.start)} a ${formatShortDate(billingCycle.end)}`}
+          helper2={lastImportedLabel ? `Atualizado em ${lastImportedLabel}` : "Sem importação registrada"}
+        />
+        <FuelKpi
+          tone="green"
+          icon={Wallet}
+          value={formatCurrency(insights.periodTotal)}
+          label="Gasto no período"
+          helper={insights.periodLabel}
+        />
+        <FuelKpi
+          tone="amber"
+          icon={Receipt}
+          value={insights.periodCount.toLocaleString("pt-BR")}
+          label="Abastecimentos"
+          helper={`Valor médio ${formatCurrency(insights.avgTicket)}`}
+        />
+        <FuelKpi
+          tone="blue"
+          icon={Users}
+          value={insights.activePeople.toLocaleString("pt-BR")}
+          label="Pessoas abastecendo"
+          helper={`Os 10 maiores somam ${insights.topSpendersShare.toFixed(1)}% do gasto`}
+        />
+        <FuelKpi
+          tone="teal"
+          icon={Droplets}
+          value={insights.fuelBreakdown[0]?.name ?? "Sem dados"}
+          label="Combustível dominante"
+          helper={insights.fuelBreakdown[0] ? `${insights.fuelBreakdown[0].percentage.toFixed(1)}% do valor abastecido` : "Sem base suficiente"}
+        />
+      </div>
+
       <div className="grid gap-4 xl:grid-cols-3">
         <Card className="overflow-hidden border-[#d8dfd1] bg-[linear-gradient(180deg,#fbfcfa_0%,#f4f7f1_100%)] shadow-sm">
           <CardHeader className="border-b border-[#e2eadc] pb-4">
@@ -1549,7 +1637,7 @@ export function FuelDashboardOverview({ isMaster = false, onManageBudget }: Fuel
                   <ComposedChart data={weeklyComparison.points} margin={{ left: 8, right: 12, top: 16, bottom: 8 }}>
                     <CartesianGrid vertical={false} strokeDasharray="3 3" />
                     <XAxis dataKey="weekLabel" tickLine={false} axisLine={false} tickMargin={8} />
-                    <YAxis tickLine={false} axisLine={false} tickFormatter={(value: number) => `R$ ${Math.round(value).toLocaleString("pt-BR")}`} />
+                    <YAxis tickLine={false} axisLine={false} width={88} fontSize={11} tickFormatter={(value: number) => `R$ ${Math.round(value).toLocaleString("pt-BR")}`} />
                     {weeklyComparison.months.map((month) => {
                       const isHighlighted = analyticsPreset === "custom" ? rangeMonthKeys.has(month.key) : month.key === selectedMonth
 
@@ -1570,80 +1658,6 @@ export function FuelDashboardOverview({ isMaster = false, onManageBudget }: Fuel
                 </ChartContainer>
               </div>
             )}
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-        <Card className="relative overflow-hidden rounded-[1.35rem] border border-[#ddd1f5] bg-[linear-gradient(180deg,#f5f0ff_0%,#ece4fb_100%)] shadow-[0_10px_24px_rgba(124,58,237,0.10)]">
-          <div className="absolute -right-3 -top-3 h-12 w-12 rounded-full bg-[#c3b0f2]/22 blur-2xl" />
-          <div className="absolute inset-x-0 top-0 h-1 bg-[linear-gradient(90deg,rgba(255,255,255,0.7),rgba(255,255,255,0),rgba(255,255,255,0.55))]" />
-          <CardContent className="relative flex min-h-[98px] items-start gap-3 p-4 sm:p-4.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[0.95rem] border border-white/70 bg-[#ede2ff] text-[#5b1fc7] shadow-sm">
-              <Fuel className="h-4 w-4" />
-            </div>
-            <div className="min-w-0 flex-1 pt-0.5">
-              <p className="text-[1.7rem] font-extrabold leading-none tracking-[-0.03em] text-slate-900">{formatCurrency(billingCycleFuelTotal)}</p>
-              <p className="mt-1.5 text-[0.9rem] font-semibold leading-tight text-slate-700">Faturamento Mensal</p>
-              <p className="mt-1 text-[0.76rem] leading-tight text-slate-500">Ciclo {formatShortDate(billingCycle.start)} a {formatShortDate(billingCycle.end)}</p>
-              <p className="mt-1 text-[0.76rem] leading-tight text-slate-500">
-                {lastImportedLabel ? `Última atualização: ${lastImportedLabel}` : "Última atualização: sem importação registrada"}
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border-[#d8dfd1] bg-[linear-gradient(180deg,#fbfcfa_0%,#f3f5f1_100%)] shadow-sm">
-          <CardContent className="flex items-start justify-between gap-4 p-5">
-            <div>
-              <p className="text-sm font-medium text-slate-500">Total transações</p>
-              <p className="mt-1 text-4xl font-black tracking-tight text-slate-900">{insights.periodCount}</p>
-              <p className="mt-1 text-sm text-slate-500">Movimentações no período</p>
-            </div>
-            <div className="rounded-2xl bg-[#f2e7c9] p-3 text-[#b48225]">
-              <Receipt className="h-6 w-6" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border-[#d8dfd1] bg-[linear-gradient(180deg,#fbfcfa_0%,#f3f6fb_100%)] shadow-sm">
-          <CardContent className="flex items-start justify-between gap-4 p-5">
-            <div>
-              <p className="text-sm font-medium text-slate-500">Base de pessoas</p>
-              <p className="mt-1 text-4xl font-black tracking-tight text-slate-900">{insights.activePeople}</p>
-              <p className="mt-1 text-sm text-slate-500">Cadastradas e ativas</p>
-            </div>
-            <div className="rounded-2xl bg-[#e4eef8] p-3 text-[#4f9bc9]">
-              <Users className="h-6 w-6" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border-[#d8dfd1] bg-[linear-gradient(180deg,#f8fbf8_0%,#eef5ef_100%)] shadow-sm">
-          <CardContent className="flex items-start justify-between gap-4 p-5">
-            <div>
-              <p className="text-sm font-medium text-slate-500">Participação do grupo analisado</p>
-              <p className="mt-1 text-4xl font-black tracking-tight text-slate-900">{insights.topSpendersShare.toFixed(1)}%</p>
-              <p className="mt-1 text-sm text-slate-500">Do valor total filtrado</p>
-            </div>
-            <div className="rounded-2xl bg-[#ddeedd] p-3 text-[#5b9b5f]">
-              <TrendingUp className="h-6 w-6" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border-[#d8dfd1] bg-[linear-gradient(180deg,#f8fbf8_0%,#eef5ef_100%)] shadow-sm">
-          <CardContent className="flex items-start justify-between gap-4 p-5">
-            <div>
-              <p className="text-sm font-medium text-slate-500">Combustível dominante</p>
-              <p className="mt-1 text-3xl font-black tracking-tight text-slate-900">{insights.fuelBreakdown[0]?.name ?? "Sem dados"}</p>
-              <p className="mt-1 text-sm text-slate-500">
-                {insights.fuelBreakdown[0] ? `${insights.fuelBreakdown[0].percentage.toFixed(1)}% por volume transacionado` : "Sem base suficiente"}
-              </p>
-            </div>
-            <div className="rounded-2xl bg-[#e6f0e4] p-3 text-[#5b9b5f]">
-              <Droplets className="h-6 w-6" />
-            </div>
           </CardContent>
         </Card>
       </div>

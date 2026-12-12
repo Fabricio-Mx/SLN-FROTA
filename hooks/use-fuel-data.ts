@@ -1,8 +1,7 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import useSWR from "swr"
-import { useSWRConfig } from "swr"
 import { parseFuelDateTime } from "@/lib/fuel-datetime"
 
 export type FuelRecord = {
@@ -98,7 +97,6 @@ export type UseFuelDataResult = {
 
 export function useFuelData(): UseFuelDataResult {
   const [requestedMonth, setRequestedMonth] = useState<string>("")
-  const { mutate: globalMutate } = useSWRConfig()
   const swrKey = requestedMonth ? `${FUEL_DATA_SWR_KEY}?month=${requestedMonth}` : FUEL_DATA_SWR_KEY
   const { data, error, isLoading, mutate } = useSWR(swrKey, fuelFetcher, {
     revalidateOnFocus: false,
@@ -110,20 +108,6 @@ export function useFuelData(): UseFuelDataResult {
   const availableMonths = data?.availableMonths ?? EMPTY_MONTHS
   const selectedMonth = data?.selectedMonth ?? (requestedMonth || null)
 
-  useEffect(() => {
-    const monthsToPrefetch = (data?.availableMonths ?? [])
-      .map((month) => month.month)
-      .filter((month) => month !== selectedMonth)
-      .slice(0, 2)
-
-    for (const month of monthsToPrefetch) {
-      const key = `${FUEL_DATA_SWR_KEY}?month=${month}`
-      void globalMutate(key, fuelFetcher(key), {
-        populateCache: true,
-        revalidate: false,
-      })
-    }
-  }, [data?.availableMonths, globalMutate, selectedMonth])
 
   const metrics = useMemo(() => {
     const now = new Date()

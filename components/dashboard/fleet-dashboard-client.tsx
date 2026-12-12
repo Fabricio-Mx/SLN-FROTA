@@ -16,11 +16,12 @@ import { Header, type HeaderNotification } from "@/components/fleet/header"
 import { AppSidebar } from "@/components/dashboard/app-sidebar"
 import { SHOW_AGREGADOS_SECTION, getSectionMeta, type DashboardSection } from "@/components/dashboard/nav-config"
 import { StatsCards } from "@/components/fleet/stats-cards"
-import { OverviewInsights } from "@/components/dashboard/overview-insights"
+import { FleetBiPanel } from "@/components/dashboard/fleet-bi-panel"
 import { BoletosMesPanel } from "@/components/dashboard/boletos-mes-panel"
 import { FleetClosingExportButton } from "@/components/dashboard/fleet-closing-export-button"
 import { Filters } from "@/components/fleet/filters"
 import { VehiclesTable } from "@/components/fleet/vehicles-table"
+import { VehiclesExportButton, VehiclesSummary } from "@/components/fleet/vehicles-summary"
 import { VehicleModal } from "@/components/fleet/vehicle-modal"
 import { AgregadoModal } from "@/components/fleet/agregado-modal"
 import { AgregadosOverview } from "@/components/fleet/agregados-overview"
@@ -456,6 +457,7 @@ function FleetDashboardContent({ initialUser, initialSection }: Required<FleetDa
   const veiculosFrota = useMemo(() => filteredVehicles.filter((vehicle) => isVisibleInFrotaSection(vehicle)), [filteredVehicles])
   const totalVeiculosFrota = useMemo(() => vehicles.filter((vehicle) => vehicle.frota), [vehicles])
   const totalVeiculosAgregados = useMemo(() => vehicles.filter((vehicle) => isAgregadoVehicle(vehicle)), [vehicles])
+  const frotaCompleta = useMemo(() => vehicles.filter((vehicle) => isVisibleInFrotaSection(vehicle)), [vehicles])
 
   const quickSearchResults = useMemo(() => {
     const normalizedPlate = normalizePlate(quickSearch.trim())
@@ -783,12 +785,24 @@ function FleetDashboardContent({ initialUser, initialSection }: Required<FleetDa
       )
     }
 
-    if (resolvedInitialSection === "veiculos-frota" && canAddVehicles(userRole)) {
+    if (resolvedInitialSection === "veiculos-frota") {
       return (
-        <Button onClick={handleAddVehicle} className="gap-2">
-          <Plus className="h-4 w-4" />
-          Adicionar Veículo
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <VehiclesExportButton
+            vehicles={veiculosFrota}
+            colaboradores={colaboradores}
+            cardPlates={cardPlatesByVehicleId}
+            filters={filters}
+            totalFrota={frotaCompleta.length}
+            geradoPor={initialUser.nome}
+          />
+          {canAddVehicles(userRole) ? (
+            <Button onClick={handleAddVehicle} className="gap-2">
+              <Plus className="h-4 w-4" />
+              Adicionar Veículo
+            </Button>
+          ) : null}
+        </div>
       )
     }
 
@@ -822,7 +836,7 @@ function FleetDashboardContent({ initialUser, initialSection }: Required<FleetDa
     <div className="w-full space-y-6">
       <StatsCards vehicles={vehicles} multas={multas} ordens={ordens} />
 
-      <OverviewInsights vehicles={vehicles} colaboradores={colaboradores} multas={multas} fuelData={fuelData} />
+      <FleetBiPanel vehicles={vehicles} colaboradores={colaboradores} multas={multas} ordens={ordens} fuelData={fuelData} />
 
       <BoletosMesPanel ordens={ordens} />
 
@@ -955,9 +969,11 @@ function FleetDashboardContent({ initialUser, initialSection }: Required<FleetDa
     if (resolvedInitialSection === "veiculos-frota") {
       return (
         <div className="w-full space-y-4">
+          <VehiclesSummary frota={frotaCompleta} filters={filters} onFiltersChange={setFilters} />
           <Filters filters={filters} onFiltersChange={setFilters} />
           <VehiclesTable
             vehicles={veiculosFrota}
+            totalCount={frotaCompleta.length}
             colaboradores={colaboradores}
             canManage={canAddVehicles(userRole)}
             cardPlatesByVehicleId={cardPlatesByVehicleId}

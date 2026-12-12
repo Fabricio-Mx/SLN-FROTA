@@ -1,4 +1,5 @@
 import type { Borders, Cell, Fill, Font, Worksheet } from "exceljs"
+import { buildFuelBiSheet, type FuelBiRecord } from "@/lib/fuel-report-bi"
 
 export type ConsolidatedExportRow = {
   centroCusto: string
@@ -15,7 +16,17 @@ export type ConsolidatedExportOptions = {
   end: Date
   totalAbastecimentos: number
   appliedFilters?: string[]
+  /** Muda só o título: relatório do dia, da semana (segunda a domingo) ou de um período escolhido. */
+  reportKind?: "diario" | "semanal" | "periodo"
+  /** Abastecimentos um a um: quando presentes, a planilha ganha a aba "Painel" (BI) antes do consolidado. */
+  biRecords?: FuelBiRecord[]
 }
+
+const REPORT_TITLES = {
+  diario: "RELATÓRIO DIÁRIO DE CONSUMO DE COMBUSTÍVEL",
+  semanal: "RELATÓRIO SEMANAL DE CONSUMO DE COMBUSTÍVEL",
+  periodo: "RELATÓRIO DE CONSUMO DE COMBUSTÍVEL",
+} as const
 
 const COLORS = {
   headerRed: "FFC00000",
@@ -109,14 +120,16 @@ function buildSummary(options: ConsolidatedExportOptions): Array<{ centroCusto: 
 function writeTitle(worksheet: Worksheet, options: ConsolidatedExportOptions, lastColumn: string) {
   worksheet.mergeCells(`A${TITLE_ROW}:${lastColumn}${TITLE_ROW}`)
   const title = worksheet.getCell(`A${TITLE_ROW}`)
-  title.value = "RELATÓRIO DE CONSUMO DE COMBUSTÍVEL — CONSOLIDADO POR CENTRO DE CUSTO"
+  title.value = `${REPORT_TITLES[options.reportKind ?? "periodo"]} — CONSOLIDADO POR CENTRO DE CUSTO`
   title.font = font({ size: 14, bold: true, color: { argb: COLORS.white } })
   title.fill = solidFill(COLORS.titleRed)
   title.alignment = { horizontal: "left", vertical: "middle", indent: 1 }
   worksheet.getRow(TITLE_ROW).height = 28
 
   const details = [
-    `Período: ${formatDateBR(options.start)} a ${formatDateBR(options.end)}`,
+    options.reportKind === "diario"
+      ? `Dia: ${formatDateBR(options.start)}`
+      : `${options.reportKind === "semanal" ? "Semana (seg–dom)" : "Período"}: ${formatDateBR(options.start)} a ${formatDateBR(options.end)}`,
     `Abastecimentos: ${options.totalAbastecimentos}`,
     ...(options.appliedFilters ?? []),
     `Gerado em: ${formatDateTimeBR(new Date())}`,
@@ -138,6 +151,15 @@ export async function buildConsolidatedWorkbook(options: ConsolidatedExportOptio
   workbook.creator = "SLN Frota"
   workbook.created = new Date()
   workbook.calcProperties.fullCalcOnLoad = true
+
+  if (options.biRecords?.length) {
+    await buildFuelBiSheet(workbook, {
+      records: options.biRecords,
+      start: options.start,
+      end: options.end,
+      appliedFilters: options.appliedFilters,
+    })
+  }
 
   const worksheet = workbook.addWorksheet("Consolidado", {
     views: [{ state: "frozen", ySplit: HEADER_ROW, showGridLines: false }],

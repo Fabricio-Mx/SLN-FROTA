@@ -33,10 +33,19 @@ import {
 } from "@/lib/fleet-maintenance"
 import { getVehicleVisual } from "@/lib/vehicle-icons"
 import type { VehicleCardPlate } from "@/lib/driver-links-shared"
-import type { Vehicle, Colaborador, DriveFile } from "@/lib/types"
+import {
+  findTermoDocumento,
+  getCartaoLabel,
+  getVehicleOrigemDetalhe,
+  isContractExpired,
+  isContractExpiring,
+} from "@/lib/fleet-vehicle-display"
+import type { Vehicle, Colaborador } from "@/lib/types"
 
 interface VehiclesTableProps {
   vehicles: Vehicle[]
+  /** Total da frota sem filtros, para o rodapé "N de M". */
+  totalCount?: number
   colaboradores: Colaborador[]
   canManage?: boolean
   cardPlatesByVehicleId?: Map<string, VehicleCardPlate>
@@ -51,54 +60,11 @@ function formatDate(dateString: string): string {
   return new Date(dateString).toLocaleDateString("pt-BR")
 }
 
-const HEAD_CLASS = "h-11 text-[0.72rem] font-bold uppercase tracking-[0.06em] text-slate-600"
+const HEAD_CLASS = "h-11 text-[0.7rem] font-bold uppercase tracking-[0.07em] text-slate-500"
 const STATUS_BADGE_CLASS = "border px-2 py-0.5 text-[0.72rem] font-semibold shadow-none"
 
-function isContractExpiring(dateString: string): boolean {
-  if (!dateString) return false
-  const vencimento = new Date(dateString)
-  if (Number.isNaN(vencimento.getTime())) return false
-  const today = new Date()
-  const thirtyDaysFromNow = new Date(today.getTime() + 30 * 24 * 60 * 60 * 1000)
-  return vencimento <= thirtyDaysFromNow
-}
-
-function isContractExpired(dateString: string): boolean {
-  if (!dateString) return false
-  const vencimento = new Date(dateString)
-  if (Number.isNaN(vencimento.getTime())) return false
-  const today = new Date()
-  return vencimento < today
-}
-
 function formatCurrency(value: number): string {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(value)
-}
-
-function getEmpresaLocacaoNome(empresa: string | null | undefined): string {
-  const nomes: Record<string, string> = {
-    localiza: "Localiza",
-    lok_motors: "LOK MOTORS",
-    movida: "4LOC",
-    "4loc": "4LOC",
-    veiculo_sln: "Veículo SLN",
-  }
-  return empresa ? nomes[empresa] || empresa : "-"
-}
-
-function getFornecedorProprioNome(fornecedor: string | null | undefined): string {
-  const nomes: Record<string, string> = {
-    veiculo_sln: "Veículo SLN",
-    bradesco_financiamento: "Bradesco Financiamento",
-    banco_pan: "BANCO PAN S.A.",
-    banco_volkswagen: "BANCO VOLKSWAGEN S.A.",
-    sisprime_cdc: "Sisprime do Brasil - CDC",
-  }
-
-  return fornecedor ? nomes[fornecedor] || fornecedor : "-"
+  return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value)
 }
 
 function getRowHighlightClass(expired: boolean, expiring: boolean, index: number): string {
@@ -127,28 +93,9 @@ function getCartaoBadgeClass(cartao: Vehicle["cartaoCombustivel"]): string {
   return "border-fuchsia-200 bg-fuchsia-100 text-fuchsia-700 hover:bg-fuchsia-100"
 }
 
-function getCartaoLabel(cartao: Vehicle["cartaoCombustivel"]): string {
-  if (cartao === "veloe") return "Veloe"
-  if (cartao === "ticket") return "Ticket"
-  return "Veloe/Ticket"
-}
-
-// Termo assinado que o colaborador envia em "Outros Documentos" (nome contem TERMO).
-function findTermoDocumento(colaborador: Colaborador): DriveFile | null {
-  const documentos = colaborador.documentos || []
-  const matches = documentos.filter((doc) =>
-    (doc.name || "")
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .toUpperCase()
-      .includes("TERMO"),
-  )
-
-  return matches.length > 0 ? matches[matches.length - 1] : null
-}
-
 export function VehiclesTable({
   vehicles,
+  totalCount,
   colaboradores,
   canManage = true,
   cardPlatesByVehicleId,
@@ -235,12 +182,12 @@ export function VehiclesTable({
 
   if (vehicles.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border bg-card py-16">
+      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card py-16">
         <p className="text-lg font-medium text-foreground">
           Nenhum veículo encontrado
         </p>
         <p className="mt-1 text-sm text-muted-foreground">
-          Adicione um novo veículo para começar
+          {totalCount ? "Nenhum veículo bate com a busca e os filtros. Tente limpar os filtros." : "Adicione um novo veículo para começar"}
         </p>
       </div>
     )
@@ -248,24 +195,33 @@ export function VehiclesTable({
 
   return (
     <div ref={wrapperRef} className="space-y-2">
-      <div className="table-scroll-hidden overflow-hidden rounded-lg border border-border bg-card">
-        <Table className="min-w-[1380px]">
+      <div className="table-scroll-hidden overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <div className="flex items-center gap-2">
+            <span className="h-5 w-1 rounded-full bg-primary" />
+            <h3 className="text-[0.95rem] font-semibold text-foreground">Lista de veículos</h3>
+            <span className="rounded-full border border-border bg-muted/50 px-2 py-0.5 text-xs font-semibold tabular-nums text-muted-foreground">
+              {totalCount && totalCount !== vehicles.length ? `${vehicles.length} de ${totalCount}` : vehicles.length}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-[0.72rem] text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm border border-red-200 bg-red-100" />Contrato vencido</span>
+            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm border border-amber-200 bg-amber-100" />Vence em até 30 dias</span>
+          </div>
+        </div>
+        <Table className="min-w-[1240px]">
         <TableHeader>
-          <TableRow className="border-b-2 border-[#dfe7d8] bg-[#f3f6f1] hover:bg-[#f3f6f1]">
+          <TableRow className="border-b border-[#dfe7d8] bg-[#f6f8f4] hover:bg-[#f6f8f4]">
             <TableHead className={`${HEAD_CLASS} text-left`}>Veículo</TableHead>
             <TableHead className={`${HEAD_CLASS} text-left`}>Modelo</TableHead>
             <TableHead className={`${HEAD_CLASS} text-center`}>KM</TableHead>
             <TableHead className={`${HEAD_CLASS} text-center`}>Próx. Revisão</TableHead>
-            <TableHead className={`${HEAD_CLASS} text-center`}>Mensalidade</TableHead>
-            <TableHead className={`${HEAD_CLASS} text-center`}>Vencimento</TableHead>
+            <TableHead className={`${HEAD_CLASS} text-center`}>Contrato</TableHead>
             <TableHead className={`${HEAD_CLASS} text-center`}>Status</TableHead>
-            <TableHead className={`${HEAD_CLASS} text-center`}>Sem Parar</TableHead>
             <TableHead className={`${HEAD_CLASS} text-left`}>Origem</TableHead>
             <TableHead className={`${HEAD_CLASS} text-left`}>Cartão</TableHead>
-            <TableHead className={`${HEAD_CLASS} min-w-[300px] text-left`}>Colaborador</TableHead>
-            {canManage ? (
-              <TableHead className="sticky right-0 z-10 w-[70px] bg-[#f3f6f1] text-center shadow-[-1px_0_0_hsl(var(--border))]"></TableHead>
-            ) : null}
+            <TableHead className={`${HEAD_CLASS} min-w-[260px] text-left`}>Colaborador</TableHead>
+            <TableHead className={`${HEAD_CLASS} sticky right-0 z-10 w-[1%] bg-[#f6f8f4] text-center shadow-[-1px_0_0_hsl(var(--border))]`}>Ações</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -337,37 +293,33 @@ export function VehiclesTable({
                     <span className="text-[0.8rem] text-muted-foreground">Não informado</span>
                   )}
                 </TableCell>
-                <TableCell className="align-middle text-center text-[0.92rem] font-medium">
-                  {vehicle.tipoPropriedade === "proprio" && !(vehicle.mensalidade > 0) ? "-" : formatCurrency(vehicle.mensalidade)}
-                </TableCell>
                 <TableCell className="align-middle text-center">
-                  {hasContractExpiry ? (
-                    <>
-                      <span
-                        className={
-                          expired
-                            ? "font-medium text-destructive"
-                            : expiring
-                            ? "font-medium text-chart-3"
-                            : ""
-                        }
-                      >
-                        {formatDate(vehicle.dataVencimentoContrato)}
-                      </span>
-                      {expired && (
-                        <Badge variant="destructive" className="ml-2 text-[0.76rem]">
-                          Vencido
-                        </Badge>
+                  <div className="space-y-1">
+                    <div className="text-[0.9rem] font-semibold tabular-nums text-slate-800">
+                      {vehicle.tipoPropriedade === "proprio" && !(vehicle.mensalidade > 0) ? (
+                        <span className="font-medium text-muted-foreground">Sem mensalidade</span>
+                      ) : (
+                        <>
+                          {formatCurrency(vehicle.mensalidade)}
+                          <span className="text-[0.72rem] font-medium text-muted-foreground">/mês</span>
+                        </>
                       )}
-                      {!expired && expiring && (
-                        <Badge className="ml-2 bg-chart-3/10 text-chart-3 hover:bg-chart-3/20 text-[0.76rem]">
-                          Vencendo
-                        </Badge>
-                      )}
-                    </>
-                  ) : (
-                    <span className="text-[0.9rem] text-muted-foreground">-</span>
-                  )}
+                    </div>
+                    {hasContractExpiry ? (
+                      <div className="flex items-center justify-center gap-1.5 text-[0.76rem]">
+                        <span className={expired ? "font-semibold text-destructive" : expiring ? "font-semibold text-amber-700" : "text-muted-foreground"}>
+                          até {formatDate(vehicle.dataVencimentoContrato)}
+                        </span>
+                        {expired ? (
+                          <Badge variant="destructive" className="px-1.5 py-0 text-[0.66rem]">Vencido</Badge>
+                        ) : expiring ? (
+                          <Badge className="bg-amber-100 px-1.5 py-0 text-[0.66rem] text-amber-800 hover:bg-amber-100">Vencendo</Badge>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <div className="text-[0.74rem] text-muted-foreground">sem vencimento</div>
+                    )}
+                  </div>
                 </TableCell>
                 <TableCell className="align-middle text-center">
                   <div className="flex flex-wrap justify-center gap-1">
@@ -397,6 +349,11 @@ export function VehiclesTable({
                         </Badge>
                       )
                     )}
+                    {vehicle.semParar ? (
+                      <Badge variant="outline" className={`${STATUS_BADGE_CLASS} border-pink-200 bg-pink-50 text-pink-700`} title="Tag Sem Parar ativa">
+                        Sem Parar
+                      </Badge>
+                    ) : null}
                   </div>
                   {reviewSchedule ? (
                     <button
@@ -416,15 +373,6 @@ export function VehiclesTable({
                     </button>
                   ) : null}
                 </TableCell>
-                <TableCell className="align-middle text-center">
-                  {vehicle.semParar ? (
-                    <Badge variant="outline" className={`${STATUS_BADGE_CLASS} border-emerald-200 bg-emerald-50 text-emerald-700`}>
-                      Ativo
-                    </Badge>
-                  ) : (
-                    <span className="text-[0.82rem] font-medium text-slate-400">Não</span>
-                  )}
-                </TableCell>
                 <TableCell className="align-middle text-left">
                   <div className="space-y-1">
                     <Badge
@@ -438,9 +386,7 @@ export function VehiclesTable({
                       {vehicle.tipoPropriedade === "proprio" ? "Próprio" : "Alugado"}
                     </Badge>
                     <div className="text-[0.74rem] text-muted-foreground">
-                      {vehicle.tipoPropriedade === "alugado"
-                        ? getEmpresaLocacaoNome(vehicle.empresaLocacao)
-                        : getFornecedorProprioNome(vehicle.fornecedorProprio)}
+                      {getVehicleOrigemDetalhe(vehicle)}
                     </div>
                   </div>
                 </TableCell>
@@ -522,6 +468,10 @@ export function VehiclesTable({
                         </Badge>
                       )}
                     </div>
+                  </div>
+                </TableCell>
+                <TableCell className={`sticky right-0 z-10 align-middle shadow-[-1px_0_0_hsl(var(--border))] ${stickyActionClass}`}>
+                  <div className="flex items-center justify-center gap-1">
                     <Button
                       variant="outline"
                       size="sm"
@@ -532,10 +482,7 @@ export function VehiclesTable({
                       <FileSearch className="h-3.5 w-3.5" />
                       Ficha
                     </Button>
-                  </div>
-                </TableCell>
-                {canManage ? (
-                  <TableCell className={`sticky right-0 z-10 align-middle text-center shadow-[-1px_0_0_hsl(var(--border))] ${stickyActionClass}`}>
+                    {canManage ? (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-600 hover:text-violet-700">
@@ -576,15 +523,20 @@ export function VehiclesTable({
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
-                  </TableCell>
-                ) : null}
+                    ) : null}
+                  </div>
+                </TableCell>
               </TableRow>
             )
           })}
         </TableBody>
         </Table>
-        <div className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
-          {vehicles.length} veículo(s) listado(s)
+        <div className="flex items-center justify-between border-t border-border bg-[#f6f8f4] px-4 py-2.5 text-xs text-muted-foreground">
+          <span>
+            Mostrando <strong className="font-semibold text-foreground">{vehicles.length}</strong>
+            {totalCount && totalCount !== vehicles.length ? <> de <strong className="font-semibold text-foreground">{totalCount}</strong></> : null} veículo{vehicles.length === 1 ? "" : "s"}
+          </span>
+          <span className="hidden sm:inline">Role para o lado para ver todas as colunas</span>
         </div>
       </div>
       <div className={`sticky bottom-3 z-20 transition-opacity ${showStickyScrollbar ? "opacity-100" : "pointer-events-none opacity-0"}`}>
