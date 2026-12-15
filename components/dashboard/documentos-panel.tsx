@@ -118,7 +118,7 @@ function buildTermoRows(colaboradores: Colaborador[], vehicles: Vehicle[]): Docu
       titulo: colaborador.nome,
       subtitulo: colaborador.departamento || "-",
       detalhe: vehicle ? `Veículo ${vehicle.placa}` : "Sem veículo vinculado",
-      // Termo assinado que o colaborador envia em "Outros Documentos" (nome contem TERMO).
+      // Termo assinado que o colaborador envia em "Termo de Responsabilidade Veículo" (nome contem TERMO).
       arquivo: findByName(colaborador.documentos, "TERMO"),
     }
   })
@@ -536,7 +536,7 @@ export function DocumentosPanel({ canManage = true }: DocumentosPanelProps) {
       icon: ScrollText,
       colunaTitulo: "Colaborador",
       descricao:
-        "Termo assinado enviado em \"Outros Documentos\" na ficha do colaborador (arquivos com \"TERMO\" no nome).",
+        "Termo assinado enviado em \"Termo de Responsabilidade Veículo\" na ficha do colaborador (arquivos com \"TERMO\" no nome).",
       rows: applyFilters(termoRows),
       vazio: "Nenhum colaborador encontrado.",
       total: termoRows.length,

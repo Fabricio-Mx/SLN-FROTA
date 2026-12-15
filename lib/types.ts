@@ -79,6 +79,8 @@ export interface Colaborador {
   cnhArquivos?: DriveFile[]
   documentos?: DriveFile[]
   imagensVeiculo?: DriveFile[]
+  /** Checklist (vistoria) do veículo anexado na ficha: PDF ou fotos. */
+  checklistVeiculo?: DriveFile[]
   createdAt: string
   updatedAt: string
 }

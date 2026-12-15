@@ -1,6 +1,6 @@
 "use client"
 
-import { Download, ExternalLink, Eye, Trash2 } from "lucide-react"
+import { Download, Eye, Trash2 } from "lucide-react"
 import { useEffect, useState, type FormEvent } from "react"
 import { Button } from "@/components/ui/button"
 import {
@@ -48,6 +48,28 @@ const initialFormData: ColaboradorFormData = {
   cnhArquivos: [],
   documentos: [],
   imagensVeiculo: [],
+  checklistVeiculo: [],
+}
+
+const MAX_VEHICLE_IMAGES = 8
+
+const upperName = (file: DriveFile) => (file.name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase()
+const isTermoFile = (file: DriveFile) => upperName(file).includes("TERMO")
+const isCnhFile = (file: DriveFile) => !isTermoFile(file) && upperName(file).includes("CNH")
+
+/**
+ * Antes existia um campo único "Outros Documentos", onde muita CNH foi enviada. A CNH que estiver lá
+ * passa para o campo da CNH (vale ao salvar), e o campo do termo mostra só o termo.
+ */
+function splitLegacyDocuments(colaborador: Colaborador) {
+  const documentos = colaborador.documentos || []
+  const cnhArquivos = colaborador.cnhArquivos || []
+  const known = new Set(cnhArquivos.map((file) => file.id))
+  const cnhEmDocumentos = documentos.filter(isCnhFile)
+  return {
+    cnhArquivos: [...cnhArquivos, ...cnhEmDocumentos.filter((file) => !known.has(file.id))],
+    documentos: documentos.filter((file) => !isCnhFile(file)),
+  }
 }
 
 const CNH_CATEGORIAS = ["A", "B", "AB", "C", "AC", "D", "AD", "E", "AE"]
@@ -66,6 +88,7 @@ export function ColaboradorModal({
   const [uploadingDocs, setUploadingDocs] = useState(false)
   const [uploadingCnh, setUploadingCnh] = useState(false)
   const [uploadingVehicleImages, setUploadingVehicleImages] = useState(false)
+  const [uploadingChecklist, setUploadingChecklist] = useState(false)
 
   const availableVehicles = vehicles.filter((vehicle) => {
     if (colaborador) {
@@ -91,9 +114,9 @@ export function ColaboradorModal({
         dataVencimentoCNH: colaborador.dataVencimentoCNH || "",
         cnhNumero: colaborador.cnhNumero || "",
         cnhCategoria: colaborador.cnhCategoria || "",
-        cnhArquivos: colaborador.cnhArquivos || [],
-        documentos: colaborador.documentos || [],
+        ...splitLegacyDocuments(colaborador),
         imagensVeiculo: colaborador.imagensVeiculo || [],
+        checklistVeiculo: colaborador.checklistVeiculo || [],
       })
 
       const currentVehicle = vehicles.find((vehicle) => vehicle.colaboradorId === colaborador.id)
@@ -108,8 +131,11 @@ export function ColaboradorModal({
   }, [colaborador, open, vehicles])
 
   const documentos = formData.documentos || []
+  const termoDocs = documentos.filter(isTermoFile)
+  const outrosDocs = documentos.filter((file) => !isTermoFile(file))
   const cnhArquivos = formData.cnhArquivos || []
   const imagensVeiculo = formData.imagensVeiculo || []
+  const checklistVeiculo = formData.checklistVeiculo || []
 
   const formatCPF = (value: string) => {
     const numbers = value.replace(/\D/g, "").slice(0, 14)
@@ -263,16 +289,17 @@ export function ColaboradorModal({
       const uploaded = [...documentos]
 
       for (const file of Array.from(files)) {
-        const data = await uploadDriveFile(file, "documento", "documentos")
+        // "termo" no nome: é assim que o sistema reconhece o termo assinado (tabela de veículos, documentos).
+        const data = await uploadDriveFile(file, "termo_responsabilidade_veiculo", "documentos")
         uploaded.push(data)
       }
 
       setFormData((current) => ({ ...current, documentos: uploaded }))
-      toast({ title: "Sucesso", description: "Documentos enviados para o Drive." })
+      toast({ title: "Sucesso", description: "Termo de responsabilidade enviado para o Drive." })
     } catch (error) {
       toast({
         title: "Erro",
-        description: error instanceof Error ? error.message : "Falha ao enviar documentos.",
+        description: error instanceof Error ? error.message : "Falha ao enviar o termo.",
         variant: "destructive",
       })
     } finally {
@@ -333,12 +360,12 @@ export function ColaboradorModal({
     }
 
     const current = [...imagensVeiculo]
-    const remaining = 2 - current.length
+    const remaining = MAX_VEHICLE_IMAGES - current.length
 
     if (remaining <= 0) {
       toast({
         title: "Aviso",
-        description: "Limite de 2 imagens do veículo atingido.",
+        description: `Limite de ${MAX_VEHICLE_IMAGES} imagens do veículo atingido.`,
       })
       return
     }
@@ -348,7 +375,11 @@ export function ColaboradorModal({
     try {
       const uploaded = [...current]
 
-      for (const file of Array.from(files).slice(0, remaining)) {
+      const selected = Array.from(files)
+      if (selected.length > remaining) {
+        toast({ title: "Aviso", description: `Só cabem mais ${remaining} imagem(ns); as demais foram ignoradas.` })
+      }
+      for (const file of selected.slice(0, remaining)) {
         const data = await uploadDriveFile(file, `registro_veiculo_${uploaded.length + 1}`, "veiculo")
         uploaded.push(data)
       }
@@ -364,6 +395,37 @@ export function ColaboradorModal({
     } finally {
       setUploadingVehicleImages(false)
     }
+  }
+
+  const handleUploadChecklist = async (files: FileList | null) => {
+    if (!files || files.length === 0) return
+
+    if (!formData.cpf.trim()) {
+      toast({ title: "Aviso", description: "Informe o CPF antes de enviar o checklist." })
+      return
+    }
+
+    setUploadingChecklist(true)
+    try {
+      const uploaded = [...checklistVeiculo]
+      for (const file of Array.from(files)) {
+        uploaded.push(await uploadDriveFile(file, "checklist_veiculo", "checklist"))
+      }
+      setFormData((current) => ({ ...current, checklistVeiculo: uploaded }))
+      toast({ title: "Sucesso", description: "Checklist do veículo enviado para o Drive." })
+    } catch (error) {
+      toast({
+        title: "Erro",
+        description: error instanceof Error ? error.message : "Falha ao enviar o checklist.",
+        variant: "destructive",
+      })
+    } finally {
+      setUploadingChecklist(false)
+    }
+  }
+
+  const removeAttachment = (field: "documentos" | "imagensVeiculo" | "checklistVeiculo", fileId: string) => {
+    setFormData((current) => ({ ...current, [field]: (current[field] || []).filter((file) => file.id !== fileId) }))
   }
 
   const validateForm = (): boolean => {
@@ -620,32 +682,27 @@ export function ColaboradorModal({
             </div>
 
             <div className="grid gap-2">
-              <Label htmlFor="documentos">Outros Documentos (CPF/Termo/Comprovantes)</Label>
+              <Label htmlFor="documentos">Termo de Responsabilidade Veículo</Label>
               <Input
                 id="documentos"
                 type="file"
                 multiple
                 accept=".pdf,image/*"
-                onChange={(e) => handleUploadDocumentos(e.target.files)}
+                onChange={(e) => {
+                  void handleUploadDocumentos(e.target.files)
+                  e.target.value = ""
+                }}
                 disabled={uploadingDocs}
               />
-              {documentos.length > 0 ? (
-                <div className="flex flex-wrap gap-2 text-xs">
-                  {documentos.map((doc) => (
-                    <a
-                      key={doc.id}
-                      href={`/api/drive/file/${doc.id}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="rounded bg-muted px-2 py-1 text-muted-foreground hover:text-foreground"
-                    >
-                      {doc.name}
-                    </a>
-                  ))}
+              <AttachmentList files={termoDocs} onRemove={(id) => removeAttachment("documentos", id)} />
+              {outrosDocs.length > 0 ? (
+                <div className="space-y-1.5 rounded-md border border-dashed border-border p-2">
+                  <p className="text-[0.7rem] font-medium text-muted-foreground">Outros arquivos enviados antes (não são o termo)</p>
+                  <AttachmentList files={outrosDocs} onRemove={(id) => removeAttachment("documentos", id)} />
                 </div>
               ) : null}
               <p className="text-xs text-muted-foreground">
-                {uploadingDocs ? "Enviando arquivos..." : "Arquivos vao para o Drive da empresa."}
+                {uploadingDocs ? "Enviando termo..." : "Anexe o termo assinado (PDF ou foto). O arquivo vai para o Drive da empresa."}
               </p>
             </div>
 
@@ -692,16 +749,22 @@ export function ColaboradorModal({
               </p>
             </div>
 
-            <div className="grid gap-3">
-              <Label htmlFor="checklistVex">Checklist do Veículo</Label>
-              <Button type="button" variant="outline" className="justify-start gap-2 bg-transparent" asChild>
-                <a id="checklistVex" href="https://app.vexsoft.com.br/login.php?returnUrl=/" target="_blank" rel="noreferrer">
-                  Acessar checklist na Vexsoft
-                  <ExternalLink className="h-4 w-4" />
-                </a>
-              </Button>
+            <div className="grid gap-2">
+              <Label htmlFor="checklistVeiculo">Checklist do Veículo</Label>
+              <Input
+                id="checklistVeiculo"
+                type="file"
+                multiple
+                accept=".pdf,image/*"
+                onChange={(e) => {
+                  void handleUploadChecklist(e.target.files)
+                  e.target.value = ""
+                }}
+                disabled={uploadingChecklist}
+              />
+              <AttachmentList files={checklistVeiculo} onRemove={(id) => removeAttachment("checklistVeiculo", id)} />
               <p className="text-xs text-muted-foreground">
-                A vistoria do veículo é feita diretamente na Vexsoft.
+                {uploadingChecklist ? "Enviando checklist..." : "Anexe o checklist (vistoria) do veículo em PDF ou foto."}
               </p>
             </div>
 
@@ -712,28 +775,17 @@ export function ColaboradorModal({
                 type="file"
                 accept="image/*"
                 multiple
-                onChange={(e) => handleUploadVehicleImages(e.target.files)}
-                disabled={uploadingVehicleImages}
+                onChange={(e) => {
+                  void handleUploadVehicleImages(e.target.files)
+                  e.target.value = ""
+                }}
+                disabled={uploadingVehicleImages || imagensVeiculo.length >= MAX_VEHICLE_IMAGES}
               />
-              {imagensVeiculo.length > 0 ? (
-                <div className="flex flex-wrap gap-2 text-xs">
-                  {imagensVeiculo.map((imagem) => (
-                    <a
-                      key={imagem.id}
-                      href={imagem.webViewLink || "#"}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="rounded bg-muted px-2 py-1 text-muted-foreground hover:text-foreground"
-                    >
-                      {imagem.name}
-                    </a>
-                  ))}
-                </div>
-              ) : null}
+              <AttachmentList files={imagensVeiculo} onRemove={(id) => removeAttachment("imagensVeiculo", id)} />
               <p className="text-xs text-muted-foreground">
                 {uploadingVehicleImages
                   ? "Enviando imagens..."
-                  : `Você pode enviar até 2 imagens do veículo para registro. ${imagensVeiculo.length}/2 anexada(s).`}
+                  : `Você pode enviar até ${MAX_VEHICLE_IMAGES} imagens do veículo para registro. ${imagensVeiculo.length}/${MAX_VEHICLE_IMAGES} anexada(s).`}
               </p>
             </div>
           </div>
@@ -751,5 +803,36 @@ export function ColaboradorModal({
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** Arquivos anexados na ficha: abrir, baixar e remover (a remoção vale ao salvar). */
+function AttachmentList({ files, onRemove }: { files: DriveFile[]; onRemove: (fileId: string) => void }) {
+  if (files.length === 0) return null
+  return (
+    <div className="space-y-1.5">
+      {files.map((file) => (
+        <div key={file.id} className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs">
+          <span className="min-w-0 truncate text-muted-foreground" title={file.name}>
+            {file.name}
+          </span>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <Button type="button" variant="ghost" size="icon" className="h-7 w-7" asChild title="Visualizar">
+              <a href={`/api/drive/file/${file.id}`} target="_blank" rel="noreferrer">
+                <Eye className="h-4 w-4" />
+              </a>
+            </Button>
+            <Button type="button" variant="ghost" size="icon" className="h-7 w-7" asChild title="Baixar">
+              <a href={`/api/drive/file/${file.id}?download=1`}>
+                <Download className="h-4 w-4" />
+              </a>
+            </Button>
+            <Button type="button" variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => onRemove(file.id)} title="Remover da ficha">
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+      ))}
+    </div>
   )
 }

@@ -52,13 +52,13 @@ export function getCartaoLabel(cartao: Vehicle["cartaoCombustivel"]): string {
   return "Veloe/Ticket"
 }
 
-/** Termo assinado que o colaborador envia em "Outros Documentos" (nome contém TERMO). */
+/** Termo assinado que o colaborador envia em "Termo de Responsabilidade Veículo" (nome contém TERMO). */
 export function findTermoDocumento(colaborador: Colaborador): DriveFile | null {
   const documentos = colaborador.documentos || []
   const matches = documentos.filter((doc) =>
     (doc.name || "")
       .normalize("NFD")
-      .replace(/[̀-ͯ]/g, "")
+      .replace(/[\u0300-\u036f]/g, "")
       .toUpperCase()
       .includes("TERMO"),
   )

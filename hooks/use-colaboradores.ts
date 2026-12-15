@@ -34,7 +34,8 @@ type ColaboradorRow = {
   cnh_arquivos: unknown[] | null
   documentos: unknown[] | null
   imagens_veiculo: unknown[] | null
-  checklist: Record<string, unknown> | null
+  /** Coluna jsonb antiga (sempre nula); agora guarda os arquivos do checklist do veículo. */
+  checklist: unknown[] | Record<string, unknown> | null
   created_at: string
   updated_at: string
 }
@@ -79,6 +80,7 @@ const mapColaboradorRow = (row: ColaboradorRow): Colaborador => {
     cnhArquivos: Array.isArray(row.cnh_arquivos) ? (row.cnh_arquivos as Colaborador["cnhArquivos"]) : [],
     documentos: Array.isArray(row.documentos) ? (row.documentos as Colaborador["documentos"]) : [],
     imagensVeiculo: Array.isArray(row.imagens_veiculo) ? (row.imagens_veiculo as Colaborador["imagensVeiculo"]) : [],
+    checklistVeiculo: Array.isArray(row.checklist) ? (row.checklist as Colaborador["checklistVeiculo"]) : [],
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -102,7 +104,7 @@ const toColaboradorRow = (formData: ColaboradorFormData): Omit<ColaboradorRow, "
     cnh_arquivos: formData.cnhArquivos ?? [],
     documentos: formData.documentos ?? [],
     imagens_veiculo: formData.imagensVeiculo ?? [],
-    checklist: null,
+    checklist: formData.checklistVeiculo ?? [],
   }
 }
 
