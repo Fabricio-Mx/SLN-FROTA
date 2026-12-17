@@ -120,6 +120,25 @@ function buildInitialState(record: MultaImportada | null): FormState {
   }
 }
 
+/**
+ * Aplica a mudança de um valor: faturado = infração + NIC, e o desconto do RH acompanha o faturado
+ * (a não ser que tenha sido digitado um desconto diferente).
+ */
+function aplicarValores(
+  current: FormState,
+  patch: Partial<Pick<FormState, "valorInfracao" | "valorNic" | "valorFaturado" | "envioRhEm">>,
+): FormState {
+  const next = { ...current, ...patch }
+  if (patch.valorInfracao !== undefined || patch.valorNic !== undefined) {
+    const temValor = next.valorInfracao.trim() || next.valorNic.trim()
+    next.valorFaturado = temValor ? toMoneyInput((parseMoney(next.valorInfracao) ?? 0) + (parseMoney(next.valorNic) ?? 0)) : ""
+  }
+  const desconto = parseMoney(current.descontoRh)
+  const acompanha = desconto === null ? Boolean(next.envioRhEm) : desconto === parseMoney(current.valorFaturado)
+  if (acompanha) next.descontoRh = toMoneyInput(parseMoney(next.valorFaturado))
+  return next
+}
+
 function Field({ label, htmlFor, className, children }: { label: string; htmlFor?: string; className?: string; children: ReactNode }) {
   return (
     <div className={className}>
@@ -179,15 +198,16 @@ export function MultaFormDialog({ open, onOpenChange, fonte, record, sugestoes, 
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((current) => ({ ...current, [key]: value }))
 
+  const setValores = (patch: Parameters<typeof aplicarValores>[1]) => setForm((current) => aplicarValores(current, patch))
+
   const aplicarInfracao = (infracao: InfracaoCtb) => {
     setInfracaoSelecionada(infracao)
     setForm((current) => ({
-      ...current,
+      ...(infracao.valor === null ? current : aplicarValores(current, { valorInfracao: toMoneyInput(infracao.valor) })),
       codigoInfracao: infracao.codigo,
       descricaoInfracao: infracao.descricao.toUpperCase(),
       gravidade: infracao.gravidade ?? "",
       pontos: infracao.pontos === null ? "" : String(infracao.pontos),
-      valorInfracao: infracao.valor === null ? current.valorInfracao : toMoneyInput(infracao.valor),
     }))
   }
 
@@ -382,7 +402,7 @@ export function MultaFormDialog({ open, onOpenChange, fonte, record, sugestoes, 
                   id="multa-valor"
                   inputMode="decimal"
                   value={form.valorInfracao}
-                  onChange={(event) => set("valorInfracao", event.target.value)}
+                  onChange={(event) => setValores({ valorInfracao: event.target.value })}
                   placeholder="0,00"
                 />
               </Field>
@@ -534,14 +554,14 @@ export function MultaFormDialog({ open, onOpenChange, fonte, record, sugestoes, 
             <h4 className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Financeiro e RH (R$)</h4>
             <div className="grid gap-3 sm:grid-cols-4">
               <Field label="Valor NIC" htmlFor="multa-nic">
-                <Input id="multa-nic" inputMode="decimal" value={form.valorNic} onChange={(event) => set("valorNic", event.target.value)} placeholder="0,00" />
+                <Input id="multa-nic" inputMode="decimal" value={form.valorNic} onChange={(event) => setValores({ valorNic: event.target.value })} placeholder="0,00" />
               </Field>
               <Field label="Valor faturado" htmlFor="multa-faturado">
                 <Input
                   id="multa-faturado"
                   inputMode="decimal"
                   value={form.valorFaturado}
-                  onChange={(event) => set("valorFaturado", event.target.value)}
+                  onChange={(event) => setValores({ valorFaturado: event.target.value })}
                   placeholder={`${faturadoCalculado.toFixed(2).replace(".", ",")} (infração + NIC)`}
                 />
               </Field>
@@ -555,7 +575,12 @@ export function MultaFormDialog({ open, onOpenChange, fonte, record, sugestoes, 
                 />
               </Field>
               <Field label="Desconto enviado ao RH em" htmlFor="multa-envio-rh">
-                <Input id="multa-envio-rh" type="date" value={form.envioRhEm} onChange={(event) => set("envioRhEm", event.target.value)} />
+                <Input
+                  id="multa-envio-rh"
+                  type="date"
+                  value={form.envioRhEm}
+                  onChange={(event) => setValores({ envioRhEm: event.target.value })}
+                />
               </Field>
               {form.envioRhEm ? (
                 <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800 sm:col-span-4">

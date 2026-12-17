@@ -276,6 +276,22 @@ export function withDerivedMultaFields(record: MultaImportada): MultaImportada {
   return { ...record, envioRhEm: extractEnvioRhFromObservacoes(record.observacoes) }
 }
 
+const mesmoValor = (a: number, b: number) => Math.abs(a - b) < 0.01
+
+/** Faturado = infração + NIC. Corrige multas salvas só com o valor da infração, sem somar a NIC (o desconto do RH acompanha). */
+function withNicSomada(record: MultaImportada): MultaImportada {
+  if (!(record.valorInfracao > 0 && record.valorNic > 0) || !mesmoValor(record.valorFaturado, record.valorInfracao)) return record
+  const valorFaturado = Math.round((record.valorInfracao + record.valorNic) * 100) / 100
+  const descontoRh = record.descontoRh !== null && mesmoValor(record.descontoRh, record.valorFaturado) ? valorFaturado : record.descontoRh
+  return { ...record, valorFaturado, descontoRh }
+}
+
+/** Enviada ao RH sem valor informado: o desconto é o valor faturado. Para outro valor (ou zero), basta preencher "Desconto RH". */
+function withDescontoRhPadrao(record: MultaImportada): MultaImportada {
+  if (!record.envioRhEm || (record.descontoRh !== null && record.descontoRh !== undefined)) return record
+  return { ...record, descontoRh: record.valorFaturado }
+}
+
 /** Multas de uma fonte já com as edições do sistema aplicadas, incluindo as cadastradas manualmente. */
 export function getMultasDaFonte(store: MultasImportStore | null | undefined, fonte: MultaFonte): MultaImportada[] {
   if (!store) return []
@@ -286,7 +302,7 @@ export function getMultasDaFonte(store: MultasImportStore | null | undefined, fo
     return edicao ? { ...record, ...edicao.campos, editadoEm: edicao.editadoEm, editadoPor: edicao.editadoPor } : record
   })
   const manuais = (store.manuais ?? []).filter((record) => record.fonte === fonte)
-  return [...importadas, ...manuais]
+  return [...importadas, ...manuais].map((record) => withDescontoRhPadrao(withNicSomada(record)))
 }
 
 /** Todas as multas (importadas com edições + manuais), de todas as fontes (Localiza, carros próprios...). */
