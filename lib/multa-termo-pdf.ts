@@ -201,6 +201,13 @@ export async function gerarTermoDescontoPdf(dados: TermoDescontoDados): Promise<
     ["Data e Hora da Infração:", formatDateTime(multa.dataInfracao, true)],
     ["Local da Infração:", multa.localInfracao?.trim() || BLANK],
     ["Valor da Infração:", formatCurrency(multa.valorInfracao)],
+    // Com NIC, o termo traz a NIC e o total a descontar (infração + NIC).
+    ...(multa.valorNic > 0
+      ? ([
+          ["Valor NIC:", formatCurrency(multa.valorNic)],
+          ["Valor total:", formatCurrency(Math.round((multa.valorInfracao + multa.valorNic) * 100) / 100)],
+        ] as Array<[string, string]>)
+      : []),
     ["Data limite para identificação do condutor infrator:", formatDateTime(multa.dataLimiteEnvio, false)],
   ]
 
